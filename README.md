@@ -52,3 +52,43 @@ npm run build
 ```
 
 This validates `public/manifest.json`, compiles production bundles into `dist/`, and packages `PluginZip.zip`.
+
+## Online hosting for personal use
+
+The production plugin is a static website. It calls DeepSeek directly using the key you configure inside RemNote; no DeepSeek key belongs in hosting environment variables or the build.
+
+### Vercel
+
+`vercel.json` builds the plugin into `dist/` and adds cross-origin headers for RemNote. Deploy from this project directory:
+
+```bash
+vercel login
+vercel --prod
+```
+
+For the hosted development installation, enter **`https://localhost-remnote-deepseek-tutor.vercel.app/`** in **Settings → Plugins → Build → Develop from localhost**. Testing confirmed that this HTTPS hostname passes the dialog's validation and loads the manifest. Use HTTPS: the HTTP version caused mixed-content errors inside RemNote Web. The domain is attached to the Vercel project and follows production deployments. This depends on RemNote's current developer-URL validation and is not the official marketplace installation flow.
+
+Vercel runs `npm run build:online`, which gives only the hosted build the ID `deepseek_explain_tutor_online` and name `DeepSeek Explain & Tutor (Online)`. This avoids a duplicate-ID error if the marketplace/uploaded plugin `deepseek_explain_tutor` is already installed. Local development and ZIP builds retain the original ID. Settings are separate for the online ID, so enter your API key again inside RemNote.
+
+If the original installed plugin's details say `This plugin is not available`, and the console shows `403` requests to `www.remnoteplugins.com/deepseek_explain_tutor/1.0.0/index.js`, RemNote is loading the marketplace/CDN installation, not Vercel. Keep that version disabled and use the online entry under **Build**.
+
+After confirming that the online Tutor sidebar opens, disable the old installation to avoid duplicate commands and stop the local development server.
+
+Opening the URL directly may display `Widget ID not specified.` This is expected: RemNote supplies `widgetName` when loading a widget. To check the deployment independently, open `/manifest.json` and verify that the online ID is `deepseek_explain_tutor_online`.
+
+RemNote must be able to fetch the production files without a Vercel login screen. If deployment protection intercepts the production URL, adjust protection for this plugin project before connecting it. Local-only API keys may need to be entered again after the plugin's origin changes.
+
+### Heroku
+
+`Procfile` runs `npm start`; `server.cjs` serves only `dist/` on `0.0.0.0` using Heroku's `PORT`. The `heroku-postbuild` script checks types and builds production files before development dependencies are pruned.
+
+Deploy this repository with the Heroku Node.js buildpack. The same RemNote localhost URL restriction applies to Heroku hosting. Heroku dynos require a paid plan; see [Heroku pricing](https://www.heroku.com/pricing).
+
+To verify production hosting locally:
+
+```bash
+npm run check-types
+npm run build:web
+npm run test:hosting
+npm start
+```

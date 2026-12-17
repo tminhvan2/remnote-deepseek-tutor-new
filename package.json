@@ -5,12 +5,18 @@
   "license": "MIT",
   "scripts": {
     "check-types": "tsc",
+    "start": "node server.cjs",
+    "test:hosting": "node --test tests/hosting.test.cjs",
     "test": "esbuild tests/core.test.ts --bundle --platform=node --format=cjs --outfile=tests/.core.test.cjs && node --test tests/.core.test.cjs && shx rm -f tests/.core.test.cjs",
     "dev": "cross-env NODE_ENV=development webpack-dev-server --color --progress --no-open",
-    "build": "npx remnote-plugin validate && shx rm -rf dist && cross-env NODE_ENV=production webpack --color --progress && cd dist && bestzip ../PluginZip.zip ./*"
+    "build:web": "shx rm -rf dist && cross-env NODE_ENV=production webpack --color",
+    "build:online": "cross-env REMNOTE_ONLINE=1 npm run build:web",
+    "heroku-postbuild": "npm run check-types && npm run build:web",
+    "build": "npx remnote-plugin validate && npm run build:web && cd dist && bestzip ../PluginZip.zip ./*"
   },
   "dependencies": {
     "@remnote/plugin-sdk": "^0.0.46",
+    "express": "^5.3.0",
     "react": "^17.0.2",
     "react-dom": "^17.0.2"
   },

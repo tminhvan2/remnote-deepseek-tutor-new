@@ -93,7 +93,19 @@ const config = {
     }),
     new CopyPlugin({
       patterns: [
-        { from: 'public', to: '' },
+        {
+          from: 'public',
+          to: '',
+          transform(content, absoluteFrom) {
+            if (process.env.REMNOTE_ONLINE !== '1' || path.basename(absoluteFrom) !== 'manifest.json') {
+              return content;
+            }
+            const manifest = JSON.parse(content.toString());
+            manifest.id = 'deepseek_explain_tutor_online';
+            manifest.name = 'DeepSeek Explain & Tutor (Online)';
+            return JSON.stringify(manifest, null, 2);
+          },
+        },
         { from: 'README.md', to: '' },
       ],
     }),
