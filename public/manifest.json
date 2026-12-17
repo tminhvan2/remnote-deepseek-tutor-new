@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "id": "deepseek_explain_tutor",
+  "name": "DeepSeek Explain & Tutor",
+  "author": "DeepSeek Tutor",
+  "repoUrl": "https://github.com/tminhvan2/remnote-deepseek-tutor-new",
+  "version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "theme": [],
+  "enableOnMobile": true,
+  "description": "Explain Editor selections and PDF highlights inside RemNote using your own DeepSeek API key — with Vietnamese/English explanations, examples, quizzes, chat, and flashcards.",
+  "requestNative": true,
+  "requiredScopes": [
+    {
+      "type": "All",
+      "level": "ReadCreateModify"
+    }
+  ]
+}

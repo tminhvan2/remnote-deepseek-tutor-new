@@ -1,0 +1,140 @@
+/* Theme-aware styling using RemNote CSS variables with clean fallbacks */
+
+:root,
+:host {
+  --ds-bg: var(--rn-clr-background-primary, #ffffff);
+  --ds-bg-subtle: var(--rn-clr-background-secondary, #f8fafc);
+  --ds-bg-elevated: var(--rn-clr-background-elevation-10, #f1f5f9);
+  --ds-text: var(--rn-clr-content-primary, #0f172a);
+  --ds-text-muted: var(--rn-clr-content-secondary, #475569);
+  --ds-text-tertiary: var(--rn-clr-content-tertiary, #64748b);
+  --ds-border: var(--rn-clr-border-primary, rgba(148, 163, 184, 0.28));
+  --ds-accent: #4f46e5;
+  --ds-accent-hover: #4338ca;
+  --ds-accent-soft: rgba(79, 70, 229, 0.12);
+  --ds-accent-border: rgba(79, 70, 229, 0.3);
+}
+
+.ds-root {
+  background-color: var(--ds-bg);
+  color: var(--ds-text);
+  font-size: 13px;
+}
+
+.ds-surface {
+  background-color: var(--ds-bg-subtle);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-elevated {
+  background-color: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-border {
+  border-color: var(--ds-border);
+}
+
+.ds-text-muted {
+  color: var(--ds-text-muted);
+}
+
+.ds-text-tertiary {
+  color: var(--ds-text-tertiary);
+}
+
+.ds-accent-badge {
+  background: linear-gradient(135deg, #4f46e5, #2563eb);
+  color: #ffffff;
+}
+
+.ds-primary-btn {
+  background: linear-gradient(135deg, #4f46e5, #2563eb);
+  color: #ffffff;
+  border: 1px solid transparent;
+}
+
+.ds-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.ds-primary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ds-chip-btn {
+  background-color: var(--ds-bg-subtle);
+  color: var(--ds-text);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-chip-btn:hover:not(:disabled) {
+  background-color: var(--ds-accent-soft);
+  border-color: var(--ds-accent-border);
+  color: var(--ds-accent);
+}
+
+.ds-chip-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ds-icon-btn {
+  color: var(--ds-text-muted);
+  border: 1px solid transparent;
+}
+
+.ds-icon-btn:hover {
+  background-color: var(--ds-bg-elevated);
+  color: var(--ds-text);
+}
+
+.ds-input {
+  background-color: var(--ds-bg);
+  color: var(--ds-text);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-input:focus {
+  outline: none;
+  border-color: var(--ds-accent);
+  box-shadow: 0 0 0 2px var(--ds-accent-soft);
+}
+
+.ds-inline-code {
+  background-color: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-code-block {
+  background-color: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-blockquote {
+  border-left-color: var(--ds-accent);
+}
+
+.ds-user-bubble {
+  background-color: var(--ds-accent-soft);
+  border: 1px solid var(--ds-accent-border);
+}
+
+.ds-assistant-bubble {
+  background-color: var(--ds-bg-subtle);
+  border: 1px solid var(--ds-border);
+}
+
+@keyframes ds-pulse {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.ds-typing-dot {
+  animation: ds-pulse 1.1s infinite ease-in-out;
+}
