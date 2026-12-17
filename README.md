@@ -66,13 +66,15 @@ vercel login
 vercel --prod
 ```
 
-For the hosted development installation, enter **`https://localhost-remnote-deepseek-tutor.vercel.app/`** in **Settings → Plugins → Build → Develop from localhost**. Testing confirmed that this HTTPS hostname passes the dialog's validation and loads the manifest. Use HTTPS: the HTTP version caused mixed-content errors inside RemNote Web. The domain is attached to the Vercel project and follows production deployments. This depends on RemNote's current developer-URL validation and is not the official marketplace installation flow.
+**Hosting is deployed, but direct remote installation is not working in the tested RemNote Web version.** The domain `localhost-remnote-deepseek-tutor.vercel.app` is attached to the Vercel project and follows production deployments. Its HTTPS manifest and bundles are publicly accessible.
+
+Testing **Settings → Plugins → Build → Develop from localhost** with `https://localhost-remnote-deepseek-tutor.vercel.app/` loaded the manifest and displayed an installation success message. However, the installed entry appeared under **Manage**, not **Build**, and RemNote requested its runtime from `www.remnoteplugins.com/<plugin-id>/1.0.0/index.js`, which returned `403`. The plugin's Marketplace details returned `This plugin is not available`. Installation success therefore did not mean that RemNote was running the Vercel-hosted plugin.
+
+The HTTP version was also tested. Chrome initially blocked it as mixed content. After temporarily allowing insecure content only for `www.remnote.com` with user approval, the manifest installed, but RemNote still fetched runtime assets from its own CDN and failed with `403`. The browser permission was restored to **Block (default)** and the unused online test installation was removed. Changing the URL prefix and plugin ID did not produce a working remote development installation.
 
 Vercel runs `npm run build:online`, which gives only the hosted build the ID `deepseek_explain_tutor_online` and name `DeepSeek Explain & Tutor (Online)`. This avoids a duplicate-ID error if the marketplace/uploaded plugin `deepseek_explain_tutor` is already installed. Local development and ZIP builds retain the original ID. Settings are separate for the online ID, so enter your API key again inside RemNote.
 
-If the original installed plugin's details say `This plugin is not available`, and the console shows `403` requests to `www.remnoteplugins.com/deepseek_explain_tutor/1.0.0/index.js`, RemNote is loading the marketplace/CDN installation, not Vercel. Keep that version disabled and use the online entry under **Build**.
-
-After confirming that the online Tutor sidebar opens, disable the old installation to avoid duplicate commands and stop the local development server.
+For use without a local server, use RemNote's official plugin upload/review process. The developer URL workaround above remains unsuccessful; it should not be presented as a working installation method. Keeping a localhost service running remains the verified development workflow.
 
 Opening the URL directly may display `Widget ID not specified.` This is expected: RemNote supplies `widgetName` when loading a widget. To check the deployment independently, open `/manifest.json` and verify that the online ID is `deepseek_explain_tutor_online`.
 
