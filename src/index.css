@@ -1,7 +1,8 @@
 /* Theme-aware styling using RemNote CSS variables with clean fallbacks */
 
 :root,
-:host {
+:host,
+.ds-root {
   --ds-bg: var(--rn-clr-background-primary, #ffffff);
   --ds-bg-subtle: var(--rn-clr-background-secondary, #f8fafc);
   --ds-bg-elevated: var(--rn-clr-background-elevation-10, #f1f5f9);

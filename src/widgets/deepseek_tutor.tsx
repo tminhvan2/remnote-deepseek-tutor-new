@@ -80,8 +80,22 @@ export function DeepSeekTutorWidget() {
 
   const abortRef = useRef<AbortController | null>(null);
   const lastHandledRequestIdRef = useRef<number>(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const activeSessionIdRef = useRef<string>('');
+  const isIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+  useEffect(() => {
+    if (!isIframe) return;
+    document.documentElement.style.height = '100%';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.height = '100%';
+    document.body.style.overflow = 'hidden';
+    const rootEl = document.body.firstElementChild as HTMLElement | null;
+    if (rootEl) {
+      rootEl.style.height = '100%';
+    }
+  }, [isIframe]);
 
   // Reactively watch incoming requests dispatched from Editor / PDF Highlight triggers
   const activeRequest = useTrackerPlugin(
@@ -336,9 +350,11 @@ export function DeepSeekTutorWidget() {
     runTutorAction(activeRequest.action, activeRequest.context, []);
   }, [activeRequest, runTutorAction]);
 
-  // Keep latest message visible while streaming
+  // Keep latest message visible while streaming without scrolling RemNote's outer sidebar container
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
   }, [messages.length, isStreaming]);
 
   const handleCaptureFromEditor = async () => {
@@ -499,9 +515,13 @@ export function DeepSeekTutorWidget() {
   const hasKey = Boolean(settings?.apiKey);
 
   return (
-    <div className="ds-root flex flex-col h-full min-h-[420px] select-text">
+    <div
+      className={`ds-root flex flex-col w-full min-h-0 overflow-hidden select-text ${
+        isIframe ? 'h-screen' : 'h-[calc(100vh-48px)]'
+      }`}
+    >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b ds-border">
+      <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-2.5 border-b ds-border">
         <div className="flex items-center gap-2 min-w-0">
           <span className="ds-accent-badge text-[10px] font-bold px-1.5 py-0.5 rounded tracking-wide shrink-0">
             AI
@@ -554,7 +574,7 @@ export function DeepSeekTutorWidget() {
 
       {/* API Key Quick Setup Panel */}
       {showKeyPanel && (
-        <div className="px-3 py-2.5 border-b ds-border ds-surface space-y-2">
+        <div className="shrink-0 px-3 py-2.5 border-b ds-border ds-surface space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-semibold">🔑 DeepSeek API Key (Device-Local)</span>
             <button
@@ -612,7 +632,7 @@ export function DeepSeekTutorWidget() {
 
       {/* Recent History Panel */}
       {showHistoryPanel && (
-        <div className="px-3 py-2.5 border-b ds-border ds-surface max-h-[240px] overflow-y-auto space-y-1.5">
+        <div className="shrink-0 px-3 py-2.5 border-b ds-border ds-surface max-h-[240px] overflow-y-auto space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-semibold">🕒 Gần đây ({history.length})</span>
             {history.length > 0 && (
@@ -660,7 +680,10 @@ export function DeepSeekTutorWidget() {
       )}
 
       {/* Main Scrollable Content */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-3"
+      >
         {/* Missing API Key Banner */}
         {!hasKey && !showKeyPanel && (
           <div className="rounded-lg p-2.5 bg-amber-500/10 border border-amber-500/30 text-[12px] space-y-1.5">
@@ -1086,7 +1109,7 @@ export function DeepSeekTutorWidget() {
 
       {/* Footer Chat Input */}
       {context && context.selectedText.trim() && (
-        <div className="p-2.5 border-t ds-border ds-surface">
+        <div className="shrink-0 p-2.5 border-t ds-border ds-surface">
           {isStreaming && (
             <div className="flex justify-end mb-1.5">
               <button

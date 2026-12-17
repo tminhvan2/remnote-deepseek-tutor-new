@@ -4,11 +4,36 @@ var path = require('path');
 
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { ESBuildMinifyPlugin } = require('esbuild-loader');
-const { ProvidePlugin, BannerPlugin } = require('webpack');
+const { Compilation, ProvidePlugin, BannerPlugin } = require('webpack');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const ReactRefreshWebpackPlugin = require('@pmmmwh/react-refresh-webpack-plugin');
 
 const CopyPlugin = require('copy-webpack-plugin');
+
+class EmitAppCssPlugin {
+  apply(compiler) {
+    compiler.hooks.thisCompilation.tap('EmitAppCssPlugin', (compilation) => {
+      compilation.hooks.processAssets.tap(
+        {
+          name: 'EmitAppCssPlugin',
+          stage: Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL,
+        },
+        () => {
+          const sourceAsset =
+            compilation.getAsset('deepseek_tutor-sandbox.css') ||
+            compilation.getAsset('index-sandbox.css') ||
+            compilation.getAsset('deepseek_tutor.css');
+          if (!sourceAsset) return;
+          if (compilation.getAsset('App.css')) {
+            compilation.updateAsset('App.css', sourceAsset.source);
+          } else {
+            compilation.emitAsset('App.css', sourceAsset.source);
+          }
+        }
+      );
+    });
+  }
+}
 
 const isProd = process.env.NODE_ENV === 'production';
 const isDevelopment = !isProd;
@@ -64,7 +89,12 @@ const config = {
       filename: '[name].css',
     }),
     new HtmlWebpackPlugin({
-      templateContent: `
+      templateContent: `<!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8" />
+        <link rel="stylesheet" href="App.css" />
+      </head>
       <body></body>
       <script type="text/javascript">
       const urlSearchParams = new URLSearchParams(window.location.search);
@@ -77,6 +107,7 @@ const config = {
       s.src = widgetName+"${SANDBOX_SUFFIX}.js";
       document.body.appendChild(s);
       </script>
+      </html>
     `,
       filename: 'index.html',
       inject: false,
@@ -86,6 +117,7 @@ const config = {
       reactDOM: 'react-dom',
     }),
     new BannerPlugin({
+      test: /\.js$/,
       banner: (file) => {
         return !file.chunk.name.includes(SANDBOX_SUFFIX) ? 'const IMPORT_META=import.meta;' : '';
       },
@@ -96,6 +128,9 @@ const config = {
         {
           from: 'public',
           to: '',
+          globOptions: {
+            ignore: ['**/App.css'],
+          },
           transform(content, absoluteFrom) {
             if (process.env.REMNOTE_ONLINE !== '1' || path.basename(absoluteFrom) !== 'manifest.json') {
               return content;
@@ -109,6 +144,7 @@ const config = {
         { from: 'README.md', to: '' },
       ],
     }),
+    new EmitAppCssPlugin(),
     fastRefresh,
   ].filter(Boolean),
 };

@@ -1,0 +1,1076 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "regexSubstitution": "https://remnote-deepseek-tutor.vercel.app/\\3"
+      }
+    },
+    "condition": {
+      "regexFilter": "^https://(www\\.)?remnoteplugins\\.com/(deepseek_explain_tutor|deepseek_explain_tutor_online)/1\\.0\\.0/(.*)$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/manifest\\.json([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/index\\.html([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 5,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/App\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/snippet\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/icon-deepseek\\.svg([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 8,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/index\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 9,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/index\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 10,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/index-sandbox\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 11,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/index-sandbox\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 12,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/deepseek_tutor\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 13,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/deepseek_tutor\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 14,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/deepseek_tutor-sandbox\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 15,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/deepseek_tutor-sandbox\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 16,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/selected_text_explain\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 17,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/selected_text_explain\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 18,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/selected_text_explain-sandbox\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 19,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/selected_text_explain-sandbox\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 20,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/pdf_highlight_toolbar\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 21,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/pdf_highlight_toolbar\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 22,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/pdf_highlight_toolbar-sandbox\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 23,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/pdf_highlight_toolbar-sandbox\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 24,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/floating_explain_btn\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 25,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/floating_explain_btn\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 26,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/floating_explain_btn-sandbox\\.js([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 27,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/floating_explain_btn-sandbox\\.css([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "remnote.com",
+        "remnoteplugins.com",
+        "remnote-deepseek-tutor.vercel.app",
+        "localhost-remnote-deepseek-tutor.vercel.app",
+        "localhost"
+      ],
+      "requestMethods": [
+        "get",
+        "head",
+        "options"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "script",
+        "xmlhttprequest",
+        "stylesheet",
+        "image",
+        "font",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 28,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "scheme": "https",
+          "host": "remnote-deepseek-tutor.vercel.app",
+          "port": ""
+        }
+      }
+    },
+    "condition": {
+      "regexFilter": "^http://localhost:8080/manifest\\.json([?].*)?$",
+      "isUrlFilterCaseSensitive": true,
+      "requestMethods": [
+        "get",
+        "head"
+      ],
+      "resourceTypes": [
+        "main_frame"
+      ]
+    }
+  }
+]

@@ -76,6 +76,8 @@ Vercel runs `npm run build:online`, which gives only the hosted build the ID `de
 
 For use without a local server, use RemNote's official plugin upload/review process. The developer URL workaround above remains unsuccessful; it should not be presented as a working installation method. Keeping a localhost service running remains the verified development workflow.
 
+An experimental Chrome/Edge extension can redirect this plugin's failed CDN asset requests to the Vercel deployment. Build the small personal-use ZIP with `npm run build:extension`; installation and limitations are in [the extension README](extension/remnote-vercel-bridge/README.md). URL-scope tests pass, but the extension has not yet been run in the browser and its RemNote SDK connection remains unverified. It does not grant Native access or replace RemNote's official review process.
+
 Opening the URL directly may display `Widget ID not specified.` This is expected: RemNote supplies `widgetName` when loading a widget. To check the deployment independently, open `/manifest.json` and verify that the online ID is `deepseek_explain_tutor_online`.
 
 RemNote must be able to fetch the production files without a Vercel login screen. If deployment protection intercepts the production URL, adjust protection for this plugin project before connecting it. Local-only API keys may need to be entered again after the plugin's origin changes.

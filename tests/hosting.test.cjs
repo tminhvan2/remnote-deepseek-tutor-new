@@ -17,13 +17,25 @@ test('production hosting serves RemNote widgets without exposing the source tree
 
   const widget = await fetch(`${base}/?widgetName=deepseek_tutor`);
   assert.equal(widget.status, 200);
-  assert.match(await widget.text(), /widgetName/);
+  const widgetHtml = await widget.text();
+  assert.match(widgetHtml, /widgetName/);
+  assert.match(widgetHtml, /href="App\.css"/);
   assert.equal(widget.headers.get('x-frame-options'), null);
 
   for (const file of ['index.js', 'index-sandbox.js', 'deepseek_tutor-sandbox.js']) {
     const asset = await fetch(`${base}/${file}`, { method: 'HEAD' });
     assert.equal(asset.status, 200, file);
     assert.match(asset.headers.get('content-type'), /javascript/);
+  }
+
+  for (const file of ['App.css', 'deepseek_tutor.css', 'deepseek_tutor-sandbox.css']) {
+    const cssRes = await fetch(`${base}/${file}`);
+    assert.equal(cssRes.status, 200, file);
+    assert.match(cssRes.headers.get('content-type'), /text\/css/);
+    const cssText = await cssRes.text();
+    assert.match(cssText, /\.ds-root\b/, file);
+    assert.match(cssText, /\.ds-accent-badge\b/, file);
+    assert.doesNotMatch(cssText, /IMPORT_META/, file);
   }
 
   const preflight = await fetch(`${base}/manifest.json`, { method: 'OPTIONS' });
