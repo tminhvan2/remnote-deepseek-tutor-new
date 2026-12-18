@@ -3,6 +3,7 @@ import { renderWidget, usePlugin, useTrackerPlugin } from '@remnote/plugin-sdk';
 import '../style.css';
 import '../index.css';
 import { MarkdownContent } from '../components/MarkdownContent';
+import { copyTextReliably } from '../lib/clipboard';
 import {
   buildActionPrompt,
   buildConversationMessages,
@@ -77,6 +78,7 @@ export function DeepSeekTutorWidget() {
   const [keyTestMessage, setKeyTestMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [savingCardId, setSavingCardId] = useState<string | null>(null);
   const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const lastHandledRequestIdRef = useRef<number>(0);
@@ -496,11 +498,17 @@ export function DeepSeekTutorWidget() {
     }
   };
 
-  const handleCopyText = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+  const handleCopyText = async (text: string, msgId?: string) => {
+    const ok = await copyTextReliably(text, Boolean(plugin.inSandbox ?? true));
+    if (ok) {
+      if (msgId) {
+        setCopiedMsgId(msgId);
+        setTimeout(() => {
+          setCopiedMsgId((cur) => (cur === msgId ? null : cur));
+        }, 1600);
+      }
       await plugin.app.toast('Đã copy nội dung!');
-    } catch {
+    } else {
       await plugin.app.toast('Trình duyệt không cho phép copy tự động — hãy bôi đen và Ctrl+C.');
     }
   };
@@ -900,10 +908,10 @@ export function DeepSeekTutorWidget() {
                 <div className="flex items-center gap-2 pt-1.5 border-t ds-border text-[11px] ds-text-tertiary">
                   <button
                     type="button"
-                    onClick={() => handleCopyText(msg.content)}
+                    onClick={() => handleCopyText(msg.content, msg.id)}
                     className="hover:underline"
                   >
-                    📋 Copy
+                    {copiedMsgId === msg.id ? '✅ Copied' : '📋 Copy'}
                   </button>
                   <button
                     type="button"

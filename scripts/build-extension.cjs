@@ -8,7 +8,7 @@ async function main() {
   await rm(destination, { force: true });
   await zip({
     cwd: resolve(__dirname, '../extension/remnote-vercel-bridge'),
-    source: ['manifest.json', 'rules.json', 'README.md'],
+    source: ['manifest.json', 'rules.json', 'dock-explain-button.js', 'README.md'],
     destination,
   });
   await copyFile(destination, resolve(__dirname, '../DeepSeekRemNoteBridge.zip'));

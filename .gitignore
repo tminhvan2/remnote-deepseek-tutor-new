@@ -4,6 +4,7 @@ dist
 dist-ssr
 *.local
 *.zip
+extension/remnote-vercel-bridge/_metadata/
 .vercel
 DeepSeekRemNoteBridge/
 DeepSeekRemNoteBridge-v*/

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "DeepSeek RemNote — Vercel Bridge (Experimental)",
-  "version": "0.2.1",
-  "description": "Thử tải nguyên plugin DeepSeek từ Vercel trong RemNote web, không cần localhost.",
+  "version": "0.2.2",
+  "description": "Thử tải nguyên plugin DeepSeek từ Vercel trong RemNote web, không cần localhost, và neo icon Explain ngay trong thanh bar bôi đen.",
   "minimum_chrome_version": "101",
   "permissions": ["declarativeNetRequestWithHostAccess"],
   "host_permissions": [
@@ -16,5 +16,12 @@
     "rule_resources": [
       { "id": "deepseek_assets", "enabled": true, "path": "rules.json" }
     ]
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://remnote.com/*", "https://www.remnote.com/*"],
+      "js": ["dock-explain-button.js"],
+      "run_at": "document_idle"
+    }
+  ]
 }

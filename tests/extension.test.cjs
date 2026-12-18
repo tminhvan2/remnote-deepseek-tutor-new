@@ -83,12 +83,22 @@ test('unrelated plugins, ports, callers and writes remain untouched', () => {
   }
 });
 
-test('no injected scripts or security header overrides', () => {
+test('minimal permissions, valid rules, and scoped toolbar docking script only', () => {
+  const { existsSync } = require('node:fs');
+  const { resolve } = require('node:path');
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.2.1');
+  assert.equal(manifest.version, '0.2.2');
+  assert.equal(typeof manifest.minimum_chrome_version, 'string');
   assert.deepEqual(manifest.permissions, ['declarativeNetRequestWithHostAccess']);
   assert.equal(manifest.background, undefined);
-  assert.equal(manifest.content_scripts, undefined);
+  assert.deepEqual(manifest.content_scripts, [
+    {
+      matches: ['https://remnote.com/*', 'https://www.remnote.com/*'],
+      js: ['dock-explain-button.js'],
+      run_at: 'document_idle',
+    },
+  ]);
+  assert.ok(existsSync(resolve(__dirname, '../extension/remnote-vercel-bridge/dock-explain-button.js')));
   assert.deepEqual(rules, createRules());
   assert.equal(new Set(rules.map((rule) => rule.id)).size, rules.length);
   for (const rule of rules) assert.equal(rule.action.type, 'redirect');
