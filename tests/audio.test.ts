@@ -179,6 +179,39 @@ test('uploaded-file powerup is accepted for audio MIME or an audio filename, and
   assert.ok(await saveTranscriptToRem(plugin, fixture()));
   properties.Type = 'application/pdf'; properties.Name = 'document.pdf'; properties.URL = 'https://files.example/document.pdf';
   assert.deepEqual(await readRemAudioUrls(audio), []);
+  // Non-extension display name with empty type still resolves when URL has an audio extension.
+  properties.Type = ''; properties.Name = '2 Min Recording'; properties.URL = 'https://remnote-user-data.s3.amazonaws.com/clip-123.mp3';
+  assert.deepEqual(await readRemAudioUrls(audio), ['https://remnote-user-data.s3.amazonaws.com/clip-123.mp3']);
+});
+
+test('native RemNote Audio Recording powerup (au/a) resolves S3 keys from Sources and validates on save', async () => {
+  const { plugin, rems, make } = remFixture();
+  const clip = rems.get('audio');
+  clip.text = ['Audio Clip: December 29th 2026, 20:16:50 '];
+  const recording = make('recording-au', ['Audio Clip: December 29th 2026, 20:16:50']);
+  let rawSlotA = JSON.stringify(['sample-recording-key_123.mp3']);
+  recording.hasPowerup = async (code: string) => code === 'au' || code === 'o';
+  recording.getPowerupProperty = async (code: string, slot: string) => (code === 'au' && slot === 'a' ? rawSlotA : '');
+  clip.getSources = async () => [recording];
+
+  const expectedUrl = 'https://remnote-user-data.s3.amazonaws.com/sample-recording-key_123.mp3';
+  // Works from the blank Rem below the Audio Clip...
+  const below = await resolveTranscriptSource(plugin);
+  assert.deepEqual(below, { sourceRemId: 'recording-au', targetRemId: 'command', audioUrl: expectedUrl });
+  // ...and directly from the Audio Clip Rem itself (when it is the first child with no previous sibling).
+  plugin.focus.getFocusedRem = async () => clip;
+  const onClip = await resolveTranscriptSource(plugin);
+  assert.deepEqual(onClip, { sourceRemId: 'recording-au', targetRemId: 'audio', audioUrl: expectedUrl });
+  // Saving transcript verifies against the same `au` powerup URL.
+  assert.ok(await saveTranscriptToRem(plugin, { ...fixture(), ...below }));
+
+  // Full URLs are kept intact; path-traversal keys are rejected; multiple recordings fail as ambiguous.
+  rawSlotA = JSON.stringify(['https://cdn.example/recording.mp3']);
+  assert.deepEqual(await readRemAudioUrls(recording), ['https://cdn.example/recording.mp3']);
+  rawSlotA = JSON.stringify(['../escape.mp3']);
+  assert.deepEqual(await readRemAudioUrls(recording), []);
+  rawSlotA = JSON.stringify(['part1.mp3', 'part2.mp3']);
+  await assert.rejects(resolveTranscriptSource(plugin), /nhiều audio/);
 });
 
 test('source-list Audio Clip resolves its attached recording without inline audio or hierarchy children', async () => {

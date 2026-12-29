@@ -27,19 +27,67 @@ export interface AudioResolutionDiagnostics {
 type AudioMatch = { rem: PluginRem; urls: string[] };
 type RemLookup = (id: string) => Promise<PluginRem | undefined>;
 
-/** Uploaded audio may live in a file powerup rather than an inline rich-text audio element. */
+const REMNOTE_USER_DATA_BASE = 'https://remnote-user-data.s3.amazonaws.com/';
+const AUDIO_EXT_RE = /\.(?:mp3|wav|m4a|aac|ogg|opus|flac|webm)(?:[?#]|$)/i;
+
+function normalizeAudioRecordingRef(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^(?:https?|blob|data):/i.test(trimmed)) return trimmed;
+  // RemNote's native Audio Recording powerup (`au`, slot `a`) stores S3 object keys like "<id>.mp3".
+  const key = trimmed.replace(/^\/+/, '');
+  if (!key || key.includes('..') || !/^[a-zA-Z0-9._/%+-]+$/.test(key)) return undefined;
+  return `${REMNOTE_USER_DATA_BASE}${key}`;
+}
+
+function parseAudioPowerupEntries(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  let values: unknown[];
+  try {
+    const parsed = JSON.parse(trimmed);
+    values = Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    values = [trimmed];
+  }
+  const urls: string[] = [];
+  for (const item of values) {
+    const candidate = typeof item === 'string'
+      ? item
+      : item && typeof item === 'object'
+        ? (item as Record<string, unknown>).url ?? (item as Record<string, unknown>).key
+        : undefined;
+    const normalized = normalizeAudioRecordingRef(candidate);
+    if (normalized) urls.push(normalized);
+  }
+  return [...new Set(urls)];
+}
+
+/** Uploaded or recorded audio may live in an inline element, native `au` recording powerup, or `f` file powerup. */
 export async function readRemAudioUrls(rem: PluginRem): Promise<string[]> {
   const inline = getAudioUrls(rem.text, rem.backText);
   if (inline.length) return inline;
+  if (await rem.hasPowerup?.('au').catch(() => false)) {
+    const raw = await rem.getPowerupProperty('au', 'a').catch(() => '');
+    const recorded = typeof raw === 'string' ? parseAudioPowerupEntries(raw) : [];
+    if (recorded.length) return recorded;
+  }
   if (!await rem.hasPowerup?.('f').catch(() => false)) return [];
   const [type, name, url] = await Promise.all([
     rem.getPowerupProperty('f', 'Type').catch(() => ''),
     rem.getPowerupProperty('f', 'Name').catch(() => ''),
     rem.getPowerupProperty('f', 'URL').catch(() => ''),
   ]);
-  const isAudio = /^audio(?:\/|$)/i.test(type) || /^(?:mp3|wav|m4a|aac|ogg|opus|flac|webm)$/i.test(type) ||
-    /\.(?:mp3|wav|m4a|aac|ogg|opus|flac|webm)(?:[?#]|$)/i.test(name || url);
-  return isAudio && typeof url === 'string' && url.trim() ? [url.trim()] : [];
+  const cleanType = typeof type === 'string' ? type.trim() : '';
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  const cleanUrl = typeof url === 'string' ? url.trim() : '';
+  const isAudio =
+    /^audio(?:\/|$|\s|[_-])/i.test(cleanType) ||
+    /^(?:mp3|wav|m4a|aac|ogg|opus|flac|webm)$/i.test(cleanType) ||
+    AUDIO_EXT_RE.test(cleanName) ||
+    AUDIO_EXT_RE.test(cleanUrl);
+  return isAudio && cleanUrl ? [cleanUrl] : [];
 }
 
 /** Parent.children is the SDK's documented ordered list; child objects can be stale or unordered. */
