@@ -142,6 +142,7 @@ const config = {
           },
         },
         { from: 'README.md', to: '' },
+        { from: 'docs', to: 'docs' },
       ],
     }),
     new EmitAppCssPlugin(),

@@ -6,5 +6,6 @@ dist-ssr
 *.zip
 extension/remnote-vercel-bridge/_metadata/
 .vercel
+.taste-skill/
 DeepSeekRemNoteBridge/
 DeepSeekRemNoteBridge-v*/

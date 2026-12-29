@@ -21,6 +21,21 @@ An AI Explain & Tutor plugin inside RemNote powered by your own **DeepSeek API k
 
 ## Local Development & Testing in RemNote
 
+### Audio transcript and dictation
+
+1. Add an embedded audio using `/audio` and place the cursor in the next Rem at the same level (or on the audio Rem).
+2. Run `/deepseek-transcript`. The **Audio & Dictation** sidebar loads the file, converts it to mono PCM16 WAV, and calls DeepSeek Speech to Text using your existing key. It inserts a new **Transcript** Rem below the command Rem, with timestamped child Rems. Existing notes are preserved.
+3. For long recordings, requests use contiguous 110-second chunks. Cancel/resume keeps completed chunks on this device. Running the command again opens its cached result; **Nhận diện lại (gọi API)** explicitly starts another paid transcription.
+4. Run `/deepseek-dictation` on the audio or immediately below it to practice words, phrases, or sentences. Practice supports replay, looping, speed control, hidden answers, and typing checks. Practice itself never calls an API.
+
+DeepSeek returns **text and total duration**, not word/sentence alignment. The `[mm:ss]` labels are processing-chunk offsets. Without imported alignment, playback covers the containing chunk (up to 110 seconds), even for a word exercise. In **Dictation → Nhập timestamp thật (JSON)**, import actual `words[]` or `segments[]` timings for the same recording to obtain narrower playback. See [timestamp research and data format](docs/audio-dictation.md).
+
+The key is reused from Tutor's device-local key or plugin settings. **Speech-to-Text Base URL** is separate from the chat base URL and defaults to `https://api.deepseek.com`. Only configure a proxy you trust with your key/audio. If a RemNote audio URL cannot be downloaded (CORS/private/expired), choose the same original audio in **File thay thế**. Browser codec support determines which input formats can be decoded; WAV is a fallback. Inputs are limited to 100 MiB before decoding; very long audio also depends on browser memory. Replacing the input file starts transcription from the beginning.
+
+Transcripts/checkpoints/imported timings are cached per audio Rem in persistent **device-local** plugin storage. Inserted Rems sync normally. A replacement file is held in memory for the open sidebar; select it again after reopening if the original URL is inaccessible. No external alignment service is contacted automatically.
+
+Validation: `npm run check-types`, `npm test`, `npm run test:audio`, and `npm run test:runjs`.
+
 1. Install dependencies:
    ```bash
    npm install

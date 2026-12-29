@@ -12,6 +12,7 @@ import {
   buildSurroundingSnippet,
   hasImageRichTextElement,
 } from '../src/lib/extractHelpers';
+import { shouldConsumeIncomingRequest } from '../src/lib/dispatchHelpers';
 import {
   buildSimpleTableHtml,
   isSectionLeadInLine,
@@ -352,4 +353,26 @@ test('parseMarkdownToOutlineTree parses Markdown tables (including sparse rows),
   assert.match(rendered, /<table/);
   assert.match(rendered, /<th>Thành phần<\/th>|<th[^>]*>Thành phần<\/th>/);
   assert.match(rendered, /<em[^>]*>The doctor<\/em>/);
+});
+
+test('shouldConsumeIncomingRequest rejects stale or already-consumed requests on sidebar open', () => {
+  const now = 1_700_000_000_000;
+  const freshReq = {
+    requestId: 101,
+    action: 'explain' as const,
+    context: {
+      sourceKind: 'editor_text' as const,
+      selectedText: 'abandon',
+      diagnostics: { trigger: 'test' },
+    },
+    createdAt: now - 2000,
+  };
+
+  assert.equal(shouldConsumeIncomingRequest(freshReq, 0, undefined, now), true);
+  assert.equal(shouldConsumeIncomingRequest(freshReq, 101, undefined, now), false);
+  assert.equal(shouldConsumeIncomingRequest(freshReq, 0, 101, now), false);
+
+  const staleReq = { ...freshReq, requestId: 102, createdAt: now - 30_000 };
+  assert.equal(shouldConsumeIncomingRequest(staleReq, 0, undefined, now), false);
+  assert.equal(shouldConsumeIncomingRequest(null, 0, undefined, now), false);
 });

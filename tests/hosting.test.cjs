@@ -22,7 +22,7 @@ test('production hosting serves RemNote widgets without exposing the source tree
   assert.match(widgetHtml, /href="App\.css"/);
   assert.equal(widget.headers.get('x-frame-options'), null);
 
-  for (const file of ['index.js', 'index-sandbox.js', 'deepseek_tutor-sandbox.js']) {
+  for (const file of ['index.js', 'index-sandbox.js', 'deepseek_tutor-sandbox.js', 'audio_transcript.js', 'audio_transcript-sandbox.js']) {
     const asset = await fetch(`${base}/${file}`, { method: 'HEAD' });
     assert.equal(asset.status, 200, file);
     assert.match(asset.headers.get('content-type'), /javascript/);
@@ -36,6 +36,7 @@ test('production hosting serves RemNote widgets without exposing the source tree
     assert.match(cssText, /\.ds-root\b/, file);
     assert.match(cssText, /\.ds-accent-badge\b/, file);
     assert.doesNotMatch(cssText, /IMPORT_META/, file);
+    assert.match(cssText, /\.at-root\b/, 'The shared App.css must style audio widgets in sandboxed RemNote.');
   }
 
   const preflight = await fetch(`${base}/manifest.json`, { method: 'OPTIONS' });

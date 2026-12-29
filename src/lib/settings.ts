@@ -18,10 +18,12 @@ export const SETTING_IDS = {
   TEMPERATURE: 'deepseek-temperature',
   SHOW_FLOATING_BUTTON: 'deepseek-show-floating-button',
   AUTO_EXPLAIN_POPUP: 'deepseek-auto-explain-popup',
+  TRANSCRIPTION_BASE_URL: 'deepseek-transcription-base-url',
 } as const;
 
 export const STORAGE_KEYS = {
   ACTIVE_REQUEST: 'deepseek_tutor_active_request',
+  LAST_CONSUMED_REQUEST_ID: 'deepseek_tutor_last_consumed_request_id',
   LOCAL_API_KEY: 'deepseek_tutor_local_api_key',
   HISTORY: 'deepseek_tutor_history_v1',
   FLOATING_SELECTION_CTX: 'deepseek_floating_selection_ctx',
@@ -40,6 +42,12 @@ export const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 export const DEFAULT_INBOX_NAME = 'DeepSeek Flashcards';
 
 export async function registerPluginSettings(plugin: RNPlugin): Promise<void> {
+  await plugin.settings.registerStringSetting({
+    id: SETTING_IDS.TRANSCRIPTION_BASE_URL,
+    title: 'Speech-to-Text Base URL',
+    description: 'Audio transcription endpoint, separate from the chat API. Uses your DeepSeek API key. Only change this to a trusted DeepSeek ASR proxy; /v1/tools/asr is appended automatically.',
+    defaultValue: DEFAULT_BASE_URL,
+  });
   await plugin.settings.registerStringSetting({
     id: SETTING_IDS.API_KEY,
     title: 'DeepSeek API Key',

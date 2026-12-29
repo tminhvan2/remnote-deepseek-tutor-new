@@ -30,6 +30,8 @@ import {
   WIDGET_IDS,
 } from '../lib/settings';
 import type { TutorAction } from '../lib/types';
+import { openTranscriptCommand } from '../lib/transcriptRem';
+import { TRANSCRIPT_REQUEST_KEY, TRANSCRIPT_WIDGET } from '../lib/transcript';
 
 function buildFloatingExplainBarCss(): string {
   const iframeSel = `iframe[src*="widgetName=${WIDGET_IDS.FLOATING_EXPLAIN_BTN}"]`;
@@ -186,8 +188,32 @@ async function syncFloatingExplainButton(plugin: ReactRNPlugin) {
 
 async function onActivate(plugin: ReactRNPlugin) {
   await registerPluginSettings(plugin);
+  // Clear any leftover request from a prior session so opening the sidebar starts clean
+  await plugin.storage.setSession(STORAGE_KEYS.ACTIVE_REQUEST, null).catch(() => undefined);
+  await plugin.storage.setSession(TRANSCRIPT_REQUEST_KEY, null).catch(() => undefined);
 
   const iconUrl = getPluginIconUrl(plugin);
+  await plugin.app.registerWidget(TRANSCRIPT_WIDGET, WidgetLocation.RightSidebar, {
+    dimensions: { height: 'auto', width: '100%' },
+    widgetTabIcon: iconUrl,
+    widgetTabTitle: 'Audio & Dictation',
+  });
+  await plugin.app.registerCommand({
+    id: 'deepseek-transcript',
+    name: 'DeepSeek: Transcribe Audio',
+    description: 'Transcribe embedded audio in this Rem or the previous sibling and insert the transcript below.',
+    quickCode: 'deepseek-transcript',
+    keywords: 'audio transcript transcription speech recognition',
+    action: () => openTranscriptCommand(plugin, 'transcribe'),
+  });
+  await plugin.app.registerCommand({
+    id: 'deepseek-dictation',
+    name: 'DeepSeek: Practice Audio Dictation',
+    description: 'Practice words, phrases or sentences from an existing audio transcript. Does not call the API.',
+    quickCode: 'deepseek-dictation',
+    keywords: 'audio listening dictation typing timestamp',
+    action: () => openTranscriptCommand(plugin, 'practice'),
+  });
 
   // 1. Shared DeepSeek AI Tutor panel in the Right Sidebar
   await plugin.app.registerWidget(WIDGET_IDS.TUTOR_SIDEBAR, WidgetLocation.RightSidebar, {

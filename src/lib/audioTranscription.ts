@@ -1,0 +1,177 @@
+import {
+  ASR_SAMPLE_RATE, MAX_ASR_BYTES, audioChunkRanges, buildAsrUrl, encodeMonoWav,
+  parseAsrResponse, type TranscriptRecord, type TranscriptSource,
+} from './transcript';
+
+export function checkAudioAbort(signal: AbortSignal): void {
+  if (signal.aborted) throw new DOMException('Đã dừng nhận diện.', 'AbortError');
+}
+
+/** Each network operation has its own deadline and shares the user's cancellation. */
+async function withDeadline<T>(signal: AbortSignal, ms: number, action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  checkAudioAbort(signal);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, ms);
+  try {
+    return await action(controller.signal);
+  } catch (error) {
+    if (signal.aborted) throw new DOMException('Đã dừng nhận diện.', 'AbortError');
+    if (timedOut) throw new Error('Hết thời gian chờ. Bấm Tiếp tục để thử lại từ đoạn chưa xong.');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+export async function fetchAudioBlob(url: string, signal: AbortSignal): Promise<Blob> {
+  const parsed = new URL(url);
+  if (!['http:', 'https:', 'blob:', 'data:'].includes(parsed.protocol)) {
+    throw new Error('Không đọc được URL audio này. Hãy tải lên file audio thay thế trong sidebar.');
+  }
+  try {
+    return await withDeadline(signal, 120000, async requestSignal => {
+      // No API key or cross-origin cookies are sent to the audio host.
+      const response = await fetch(url, { signal: requestSignal });
+      if (!response.ok) throw new Error(`Không tải được audio (${response.status}).`);
+      const maxBytes = 100 * 1024 * 1024;
+      if (Number(response.headers.get('content-length')) > maxBytes) throw new Error('Audio vượt 100 MiB. Hãy dùng file nhỏ hơn.');
+      const blob = await response.blob();
+      if (blob.size > maxBytes) throw new Error('Audio vượt 100 MiB. Hãy dùng file nhỏ hơn.');
+      if (!blob.size) throw new Error('File audio trống.');
+      return blob;
+    });
+  } catch (error: any) {
+    if (error?.name === 'AbortError') throw error;
+    if (error instanceof TypeError) throw new Error('Không tải được audio từ Rem (mạng, CORS hoặc URL riêng tư). Chọn đúng file audio ở mục File thay thế để tiếp tục.');
+    throw error;
+  }
+}
+
+/** Browser codecs decode MP3/M4A/WebM/etc.; OfflineAudioContext mixes channels and resamples. */
+export async function decodeAudio(blob: Blob, signal: AbortSignal): Promise<AudioBuffer> {
+  checkAudioAbort(signal);
+  if (typeof AudioContext === 'undefined' || typeof OfflineAudioContext === 'undefined') {
+    throw new Error('Trình duyệt này chưa hỗ trợ giải mã audio. Thử RemNote trên Chrome/Edge.');
+  }
+  const context = new AudioContext();
+  try {
+    const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+    checkAudioAbort(signal);
+    if (!Number.isFinite(decoded.duration) || decoded.duration <= 0) throw new Error('Audio không có thời lượng hợp lệ.');
+    const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * ASR_SAMPLE_RATE), ASR_SAMPLE_RATE);
+    // Explicit average, rather than speaker downmix rules (which can drop channels).
+    const mono = offline.createBuffer(1, decoded.length, decoded.sampleRate);
+    const samples = mono.getChannelData(0);
+    for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+      const input = decoded.getChannelData(channel);
+      for (let i = 0; i < samples.length; i++) samples[i] += input[i] / decoded.numberOfChannels;
+    }
+    const source = offline.createBufferSource();
+    source.buffer = mono;
+    source.connect(offline.destination);
+    source.start();
+    const result = await offline.startRendering();
+    checkAudioAbort(signal);
+    return result;
+  } catch (error: any) {
+    if (error?.name === 'EncodingError' || error?.name === 'NotSupportedError') {
+      throw new Error('Không giải mã được định dạng audio. Hãy thử file WAV, MP3 hoặc Ogg được trình duyệt hỗ trợ.');
+    }
+    throw error;
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
+
+export async function requestAsr(
+  wav: Uint8Array,
+  apiKey: string,
+  endpoint: string,
+  signal: AbortSignal,
+  fetcher: typeof fetch = fetch
+): Promise<{ text: string; durationMs: number }> {
+  if (!apiKey.trim()) throw new Error('Chưa có DeepSeek API Key. Nhập key trong Settings của plugin hoặc menu Key của Tutor.');
+  if (wav.byteLength > MAX_ASR_BYTES) throw new Error('Đoạn audio vượt giới hạn 8 MiB của API.');
+  return withDeadline(signal, 180000, async requestSignal => {
+    const form = new FormData();
+    form.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav');
+    let response: Response;
+    try {
+      response = await fetcher(endpoint, {
+        method: 'POST', headers: { Authorization: `Bearer ${apiKey.trim()}` },
+        body: form, signal: requestSignal,
+      });
+    } catch (error: any) {
+      if (error?.name === 'AbortError') throw error;
+      throw new Error('Không kết nối được Speech-to-Text API. Kiểm tra mạng, CORS hoặc Speech-to-Text Base URL.');
+    }
+    if (!response.ok) {
+      const messages: Record<number, string> = {
+        400: 'API không nhận định dạng audio hoặc request.', 401: 'API Key không hợp lệ.',
+        402: 'Tài khoản API không đủ số dư.', 403: 'Tài khoản không có quyền gọi Speech-to-Text.',
+        404: 'Không tìm thấy Speech-to-Text endpoint; kiểm tra Base URL và quyền truy cập API.',
+        413: 'Đoạn audio vượt giới hạn dung lượng.', 429: 'Đang vượt giới hạn API. Thử lại sau.',
+        503: 'Dịch vụ đang bận. Thử lại sau.', 504: 'API nhận diện hết thời gian chờ.',
+      };
+      // Do not expose raw upstream bodies that could echo request credentials.
+      throw new Error(`Speech-to-Text (${response.status}): ${messages[response.status] || 'Không nhận diện được audio. Thử lại sau.'}`);
+    }
+    return parseAsrResponse(await response.json());
+  });
+}
+
+export async function transcribeAudio(options: {
+  source: TranscriptSource;
+  apiKey: string;
+  baseUrl: string;
+  signal: AbortSignal;
+  file?: Blob;
+  previous?: TranscriptRecord | null;
+  onProgress: (message: string) => void;
+  onCheckpoint: (record: TranscriptRecord) => Promise<void>;
+}): Promise<TranscriptRecord> {
+  const { source, apiKey, signal, onProgress, onCheckpoint } = options;
+  if (!apiKey.trim()) throw new Error('Chưa có DeepSeek API Key. Nhập key trong Settings của plugin hoặc menu Key của Tutor.');
+  const endpoint = buildAsrUrl(options.baseUrl);
+  onProgress(options.file ? 'Đang giải mã file audio…' : 'Đang tải audio từ Rem…');
+  const file = options.file || await fetchAudioBlob(source.audioUrl, signal);
+  onProgress('Đang giải mã và chuyển audio sang WAV mono 16 kHz…');
+  const audio = await decodeAudio(file, signal);
+  const ranges = audioChunkRanges(audio.duration);
+  // Reuse only completed contiguous chunks from this exact source and duration.
+  // A manually selected file starts a fresh job because it may contain different audio.
+  const previous = !options.file && options.previous?.audioUrl === source.audioUrl &&
+    Math.abs(options.previous.duration - audio.duration) < .05 ? options.previous : undefined;
+  const chunks = [] as TranscriptRecord['chunks'];
+  if (previous) {
+    for (const chunk of previous.chunks) {
+      const range = ranges[chunks.length];
+      if (!range || Math.abs(range.start - chunk.start) > .01 || Math.abs(range.end - chunk.end) > .01) break;
+      chunks.push(chunk);
+    }
+  }
+  const record: TranscriptRecord = {
+    ...source, version: 1, duration: audio.duration, chunks, text: chunks.map(c => c.text).filter(Boolean).join('\n\n'),
+    complete: false, updatedAt: Date.now(),
+  };
+  for (let i = chunks.length; i < ranges.length; i++) {
+    checkAudioAbort(signal);
+    onProgress(`Đang nhận diện đoạn ${i + 1}/${ranges.length}…`);
+    const { start, end } = ranges[i];
+    const samples = audio.getChannelData(0).subarray(Math.round(start * ASR_SAMPLE_RATE), Math.round(end * ASR_SAMPLE_RATE));
+    const result = await requestAsr(encodeMonoWav(samples), apiKey, endpoint, signal);
+    checkAudioAbort(signal);
+    chunks.push({ start, end, text: result.text });
+    record.text = chunks.map(c => c.text).filter(Boolean).join('\n\n');
+    record.updatedAt = Date.now();
+    await onCheckpoint({ ...record, chunks: [...chunks] });
+  }
+  checkAudioAbort(signal);
+  record.complete = true;
+  await onCheckpoint({ ...record, chunks: [...chunks] });
+  return record;
+}

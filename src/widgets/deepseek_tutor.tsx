@@ -4,6 +4,7 @@ import '../style.css';
 import '../index.css';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { copyTextReliably } from '../lib/clipboard';
+import { shouldConsumeIncomingRequest } from '../lib/dispatchHelpers';
 import {
   buildActionPrompt,
   buildConversationMessages,
@@ -330,27 +331,66 @@ export function DeepSeekTutorWidget() {
     [flashcards, persistHistory, plugin, refreshSettings]
   );
 
-  // Handle incoming trigger payloads (Editor selection, PDF Highlight toolbar/menu, commands)
+  // Handle incoming trigger payloads (Editor selection, PDF Highlight toolbar/menu, commands).
+  // Consume & clear ACTIVE_REQUEST immediately and ignore stale (>15s) or already-consumed
+  // requests so manually clicking the DeepSeek Tutor sidebar icon never auto-calls the API.
   useEffect(() => {
     if (!activeRequest || activeRequest.requestId === lastHandledRequestIdRef.current) {
       return;
     }
-    lastHandledRequestIdRef.current = activeRequest.requestId;
-    activeSessionIdRef.current = `sess_${activeRequest.requestId}`;
 
-    setShowHistoryPanel(false);
-    setContext(activeRequest.context);
-    setMessages([]);
-    setFlashcards([]);
-    setExpandedContext(false);
+    let cancelled = false;
+    (async () => {
+      const lastConsumedId = await plugin.storage
+        .getSession<number>(STORAGE_KEYS.LAST_CONSUMED_REQUEST_ID)
+        .catch(() => undefined);
 
-    if (activeRequest.context.isAreaHighlight || !activeRequest.context.selectedText.trim()) {
-      setManualInput('');
-      return;
-    }
+      if (cancelled) return;
 
-    runTutorAction(activeRequest.action, activeRequest.context, []);
-  }, [activeRequest, runTutorAction]);
+      const shouldRun = shouldConsumeIncomingRequest(
+        activeRequest,
+        lastHandledRequestIdRef.current,
+        lastConsumedId,
+        Date.now()
+      );
+
+      lastHandledRequestIdRef.current = activeRequest.requestId;
+
+      if (!shouldRun) {
+        // Clear any leftover stale request silently without calling the API
+        await plugin.storage.setSession(STORAGE_KEYS.ACTIVE_REQUEST, null).catch(() => undefined);
+        return;
+      }
+
+      // Mark consumed & clear BEFORE calling API so closing/reopening sidebar never replays it
+      await Promise.all([
+        plugin.storage
+          .setSession(STORAGE_KEYS.LAST_CONSUMED_REQUEST_ID, activeRequest.requestId)
+          .catch(() => undefined),
+        plugin.storage.setSession(STORAGE_KEYS.ACTIVE_REQUEST, null).catch(() => undefined),
+      ]);
+
+      if (cancelled) return;
+
+      activeSessionIdRef.current = `sess_${activeRequest.requestId}`;
+      setShowHistoryPanel(false);
+      setContext(activeRequest.context);
+      setMessages([]);
+      setFlashcards([]);
+      setExpandedContext(false);
+
+      if (activeRequest.context.isAreaHighlight || !activeRequest.context.selectedText.trim()) {
+        setManualInput('');
+        return;
+      }
+
+      runTutorAction(activeRequest.action, activeRequest.context, []);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRequest, plugin, runTutorAction]);
 
   // Keep latest message visible while streaming without scrolling RemNote's outer sidebar container
   useEffect(() => {
