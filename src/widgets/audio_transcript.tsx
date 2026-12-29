@@ -6,7 +6,7 @@ import { DictationPractice } from '../components/DictationPractice';
 import { checkAudioAbort, transcribeAudio } from '../lib/audioTranscription';
 import { copyTextReliably } from '../lib/clipboard';
 import { DEFAULT_BASE_URL, loadDeepSeekSettings, SETTING_IDS } from '../lib/settings';
-import { saveTranscriptToRem } from '../lib/transcriptRem';
+import { saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY, type AudioResolutionDiagnostics } from '../lib/transcriptRem';
 import {
   TRANSCRIPT_CONSUMED_KEY, TRANSCRIPT_LAST_KEY, TRANSCRIPT_REQUEST_KEY,
   formatAudioTime, transcriptStorageKey, type TranscriptRecord, type TranscriptRequest, type TranscriptSource,
@@ -15,6 +15,7 @@ import {
 export function AudioTranscriptWidget() {
   const plugin = usePlugin();
   const request = useTrackerPlugin(p => p.storage.getSession<TranscriptRequest>(TRANSCRIPT_REQUEST_KEY), []);
+  const resolution = useTrackerPlugin(p => p.storage.getSession<AudioResolutionDiagnostics>(TRANSCRIPT_RESOLUTION_KEY), []);
   const [source, setSource] = useState<TranscriptSource | null>(null);
   const [record, setRecord] = useState<TranscriptRecord | null>(null);
   const [tab, setTab] = useState<'transcript' | 'practice'>('transcript');
@@ -141,7 +142,15 @@ export function AudioTranscriptWidget() {
   const disabled = busy || saving;
   return <main className="at-root">
     <header className="at-header"><span className="at-brand">DeepSeek Tutor</span><h1>Audio &amp; Dictation</h1></header>
-    {!source ? <div className="at-empty">
+    {resolution?.error && <section aria-label="Lỗi tìm audio">
+      <p role="alert" className="at-error">{resolution.error}</p>
+      <details className="at-import"><summary>Chi tiết lỗi tìm audio</summary>
+        <p className="at-meta">Thông tin cấu trúc Rem để kiểm tra lỗi. Không chứa API key, URL file hay nội dung ghi âm.</p>
+        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{JSON.stringify(resolution, null, 2)}</pre>
+        <button onClick={() => void copyTextReliably(JSON.stringify(resolution, null, 2)).catch(() => undefined)}>Sao chép chi tiết lỗi</button>
+      </details>
+    </section>}
+    {!source || resolution?.error ? <div className="at-empty">
       <p>Đặt con trỏ ở Rem ngay dưới audio, rồi chạy <strong>/deepseek-transcript</strong>.</p>
       <p className="at-meta">Dùng /deepseek-dictation để mở bài luyện từ bản chép lời có sẵn.</p>
     </div> : <>

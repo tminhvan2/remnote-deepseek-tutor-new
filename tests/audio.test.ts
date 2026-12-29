@@ -9,7 +9,7 @@ import {
   type TranscriptRecord,
 } from '../src/lib/transcript';
 import { requestAsr, transcribeAudio } from '../src/lib/audioTranscription';
-import { resolveTranscriptSource, saveTranscriptToRem } from '../src/lib/transcriptRem';
+import { openTranscriptCommand, readRemAudioUrls, resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY } from '../src/lib/transcriptRem';
 
 const fixture = (): TranscriptRecord => ({
   version: 1, sourceRemId: 'audio', targetRemId: 'command', audioUrl: 'https://files.example/test.wav',
@@ -116,6 +116,104 @@ test('slash command resolves current or immediately previous audio, including po
   rems.get('audio').backText = [{ i: 'a', url: 'https://files.example/second.wav' }];
   plugin.focus.getFocusedRem = async () => rems.get('audio');
   await assert.rejects(resolveTranscriptSource(plugin), /nhiều audio/);
+});
+
+test('recording child: indented blank Rem resolves its audio parent instead of requiring a previous sibling', async () => {
+  const { plugin, rems } = remFixture();
+  await rems.get('command').setParent('audio');
+  const source = await resolveTranscriptSource(plugin);
+  assert.equal(source.sourceRemId, 'audio');
+  assert.equal(source.targetRemId, 'command');
+});
+
+test('empty or self-excluding visible siblings fall back to ordered parent children', async () => {
+  for (const visibleResult of [[], ['audio']]) {
+    const { plugin, rems } = remFixture();
+    plugin.focus.getFocusedPortal = async () => ({ _id: 'parent' });
+    rems.get('command').visibleSiblingRem = async () => visibleResult.map(id => rems.get(id));
+    // getChildrenRem may return a different order; parent.children is the SDK's ordered list.
+    rems.get('parent').getChildrenRem = async () => [rems.get('command'), rems.get('audio')];
+    assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'audio');
+  }
+});
+
+test('a newly created command Rem can use SDK sibling position before parent children contain it', async () => {
+  const { plugin, rems } = remFixture();
+  rems.get('parent').children = ['audio'];
+  rems.get('command').positionAmongstSiblings = async () => 1;
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'audio');
+});
+
+test('self-excluding portal siblings use visible position instead of selecting an unrelated natural sibling', async () => {
+  const { plugin, rems, make } = remFixture();
+  const portalAudio = make('portal-audio', [{ i: 'a', url: 'https://files.example/portal.wav' }]);
+  plugin.focus.getFocusedPortal = async () => ({ _id: 'portal' });
+  rems.get('command').visibleSiblingRem = async () => [portalAudio, rems.get('audio')];
+  rems.get('command').positionAmongstVisibleSiblings = async () => 1;
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'portal-audio');
+});
+
+test('audio clip containers resolve their player child and file reference', async () => {
+  const { plugin, rems, make } = remFixture();
+  rems.get('audio').text = ['Audio Clip: December 29th 2026'];
+  make('player', [{ i: 'a', url: fixture().audioUrl }], 'audio');
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'player');
+  rems.get('audio').children = [];
+  rems.get('audio').text = [{ i: 'q', _id: 'player' }];
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'player');
+  // Blank child under the clip title; its parent points to the recording's file.
+  await rems.get('command').setParent('audio');
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'player');
+});
+
+test('uploaded-file powerup is accepted for audio MIME or an audio filename, and supports saving', async () => {
+  const { plugin, rems } = remFixture();
+  const audio = rems.get('audio');
+  audio.text = ['Audio Clip: uploaded file'];
+  audio.hasPowerup = async (code: string) => code === 'f';
+  const properties: Record<string, string> = { Type: 'audio/webm', Name: 'recording.webm', URL: fixture().audioUrl };
+  audio.getPowerupProperty = async (_: string, key: string) => properties[key];
+  assert.deepEqual(await readRemAudioUrls(audio), [fixture().audioUrl]);
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'audio');
+  assert.ok(await saveTranscriptToRem(plugin, fixture()));
+  properties.Type = 'application/pdf'; properties.Name = 'document.pdf'; properties.URL = 'https://files.example/document.pdf';
+  assert.deepEqual(await readRemAudioUrls(audio), []);
+});
+
+test('editor selection wins over stale focus and an unrelated parent document does not supply another recording', async () => {
+  const { plugin, rems, make } = remFixture();
+  plugin.editor = { getSelection: async () => ({ type: 'Text', remId: 'command' }) };
+  plugin.focus.getFocusedRem = async () => rems.get('parent');
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, 'audio');
+  make('first-child', [], 'parent');
+  rems.get('parent').children = ['first-child', 'audio', 'command'];
+  plugin.editor.getSelection = async () => ({ type: 'Text', remId: 'first-child' });
+  await assert.rejects(resolveTranscriptSource(plugin), /Chưa xác định/);
+});
+
+test('ambiguous container with two recordings fails instead of silently choosing one', async () => {
+  const { plugin, rems, make } = remFixture();
+  rems.get('audio').text = ['Audio clips'];
+  make('clip-one', [{ i: 'a', url: fixture().audioUrl }], 'audio');
+  make('clip-two', [{ i: 'a', url: 'https://files.example/other.wav' }], 'audio');
+  await assert.rejects(resolveTranscriptSource(plugin), /nhiều audio/);
+});
+
+test('failed command opens structural diagnostics without storing note text or file URLs in them', async () => {
+  const { plugin, rems } = remFixture();
+  rems.get('parent').children = ['command', 'audio'];
+  const values = new Map<string, any>();
+  let opened = false;
+  plugin.storage.setSession = async (key: string, value: any) => { values.set(key, value); };
+  plugin.window = { openWidgetInRightSidebar: async () => { opened = true; } };
+  plugin.app = { toast: async () => {} };
+  await openTranscriptCommand(plugin, 'transcribe');
+  assert.equal(opened, true);
+  const diagnostics = values.get(TRANSCRIPT_RESOLUTION_KEY);
+  assert.equal(diagnostics.focusedRemId, 'command');
+  assert.ok(diagnostics.error);
+  assert.ok(!JSON.stringify(diagnostics).includes(fixture().audioUrl));
+  assert.ok(!JSON.stringify(diagnostics).includes('Notes typed'));
 });
 
 test('insertion preserves user notes, inserts immediately below command, and is idempotent', async () => {

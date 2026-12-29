@@ -30,7 +30,7 @@ import {
   WIDGET_IDS,
 } from '../lib/settings';
 import type { TutorAction } from '../lib/types';
-import { openTranscriptCommand } from '../lib/transcriptRem';
+import { openTranscriptCommand, TRANSCRIPT_RESOLUTION_KEY } from '../lib/transcriptRem';
 import { TRANSCRIPT_REQUEST_KEY, TRANSCRIPT_WIDGET } from '../lib/transcript';
 
 function buildFloatingExplainBarCss(): string {
@@ -191,6 +191,7 @@ async function onActivate(plugin: ReactRNPlugin) {
   // Clear any leftover request from a prior session so opening the sidebar starts clean
   await plugin.storage.setSession(STORAGE_KEYS.ACTIVE_REQUEST, null).catch(() => undefined);
   await plugin.storage.setSession(TRANSCRIPT_REQUEST_KEY, null).catch(() => undefined);
+  await plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, null).catch(() => undefined);
 
   const iconUrl = getPluginIconUrl(plugin);
   await plugin.app.registerWidget(TRANSCRIPT_WIDGET, WidgetLocation.RightSidebar, {

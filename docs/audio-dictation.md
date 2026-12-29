@@ -4,7 +4,9 @@ Research checked 2026-12-29. The implementation uses the RemNote SDK already ins
 
 ## Commands and data flow
 
-`/deepseek-transcript` resolves the focused Rem. If it contains no embedded audio, the command checks only its immediately preceding sibling (visible sibling order inside portals). It reads audio elements from both `text` and `backText`. Multiple distinct audio URLs require splitting the Rem, so the command cannot silently pick the wrong recording.
+`/deepseek-transcript` resolves the editor's text selection or focused Rem. It accepts inline audio, audio-file powerups, and clip containers whose player is a child/reference. An indented blank Rem directly under a recording resolves the containing audio parent. Otherwise the command checks its immediately preceding sibling. Portal-visible order takes precedence; if the SDK omits the current Rem or returns no visible siblings, the resolver uses the documented ordered `parent.children` or sibling-position API. It does not scan the whole document looking for arbitrary recordings. Container traversal is bounded; ambiguous recordings require selecting the actual player.
+
+If resolution fails, the sidebar exposes **Chi tiết lỗi tìm audio** with Rem IDs, sibling strategy, rich-text element kinds and counts. It excludes file URLs, note text, recording content and API keys. This helps investigate differences between live RemNote versions without sending a recording to ASR.
 
 The sidebar consumes explicit command requests once. Merely opening a sidebar, reopening a completed job, or starting dictation does not call ASR. Downloads do not receive the API key. The key is sent only to the configured Speech-to-Text endpoint, independently of the chat base URL. Errors do not expose raw upstream bodies.
 

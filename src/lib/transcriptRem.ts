@@ -1,33 +1,158 @@
-import type { RNPlugin } from '@remnote/plugin-sdk';
+import type { PluginRem, RNPlugin } from '@remnote/plugin-sdk';
 import {
   TRANSCRIPT_LAST_KEY, TRANSCRIPT_REQUEST_KEY, TRANSCRIPT_WIDGET, getAudioUrls,
   formatAudioTime, transcriptStorageKey, type TranscriptRecord, type TranscriptRequest, type TranscriptSource,
 } from './transcript';
 
-/** A slash command below an audio Rem addresses the previous visible sibling, never unrelated ancestors. */
-export async function resolveTranscriptSource(plugin: RNPlugin): Promise<TranscriptSource> {
-  const focused = await plugin.focus.getFocusedRem();
-  if (!focused) throw new Error('Đặt con trỏ ở Rem chứa audio hoặc Rem ngay bên dưới audio.');
-  let source = focused;
-  let urls = getAudioUrls(source.text, source.backText);
-  if (!urls.length) {
-    const portal = await plugin.focus.getFocusedPortal();
-    const siblings = portal
-      ? await focused.visibleSiblingRem(portal._id)
-      : await (await focused.getParentRem())?.getChildrenRem() || [];
-    const index = siblings.findIndex(rem => rem._id === focused._id);
-    if (index < 1) throw new Error('Không có Rem audio ngay phía trước cùng cấp. Đặt con trỏ dưới audio rồi chạy lại.');
-    source = siblings[index - 1];
-    urls = getAudioUrls(source.text, source.backText);
+export const TRANSCRIPT_RESOLUTION_KEY = 'deepseek_transcript_resolution_v1';
+
+export interface AudioResolutionDiagnostics {
+  error: string;
+  focusedRemId?: string;
+  parentRemId?: string;
+  portalRemId?: string;
+  siblingStrategy?: string;
+  inspected: Array<{ remId: string; parentId: string | null; childCount: number; richTextKinds: string[]; audioCount: number }>;
+}
+
+type AudioMatch = { rem: PluginRem; urls: string[] };
+type RemLookup = (id: string) => Promise<PluginRem | undefined>;
+
+/** Uploaded audio may live in a file powerup rather than an inline rich-text audio element. */
+export async function readRemAudioUrls(rem: PluginRem): Promise<string[]> {
+  const inline = getAudioUrls(rem.text, rem.backText);
+  if (inline.length) return inline;
+  if (!await rem.hasPowerup?.('f').catch(() => false)) return [];
+  const [type, name, url] = await Promise.all([
+    rem.getPowerupProperty('f', 'Type').catch(() => ''),
+    rem.getPowerupProperty('f', 'Name').catch(() => ''),
+    rem.getPowerupProperty('f', 'URL').catch(() => ''),
+  ]);
+  const isAudio = /^audio(?:\/|$)/i.test(type) || /^(?:mp3|wav|m4a|aac|ogg|opus|flac|webm)$/i.test(type) ||
+    /\.(?:mp3|wav|m4a|aac|ogg|opus|flac|webm)(?:[?#]|$)/i.test(name || url);
+  return isAudio && typeof url === 'string' && url.trim() ? [url.trim()] : [];
+}
+
+/** Parent.children is the SDK's documented ordered list; child objects can be stale or unordered. */
+async function orderedChildren(rem: PluginRem, lookup: RemLookup): Promise<PluginRem[]> {
+  const children = await rem.getChildrenRem().catch(() => []);
+  if (!rem.children?.length) return children;
+  const byId = new Map(children.map(child => [child._id, child]));
+  const ordered = await Promise.all(rem.children.map(id => byId.get(id) || lookup(id)));
+  return ordered.filter((child): child is PluginRem => !!child);
+}
+
+/** Search only the explicitly addressed clip/container, never the whole document. */
+async function findAudioInContainer(rem: PluginRem, lookup: RemLookup, diagnostics: AudioResolutionDiagnostics, depth = 0, seen = new Set<string>(), includeChildren = true): Promise<AudioMatch[]> {
+  if (seen.has(rem._id)) return [];
+  if (seen.size >= 30) throw new Error('Audio Clip chứa quá nhiều Rem con hoặc tham chiếu. Hãy chọn trực tiếp dòng chứa player audio.');
+  seen.add(rem._id);
+  const urls = await readRemAudioUrls(rem);
+  if (diagnostics.inspected.length < 40) diagnostics.inspected.push({
+    remId: rem._id, parentId: rem.parent, childCount: rem.children?.length || 0,
+    richTextKinds: [...new Set([...(rem.text || []), ...(rem.backText || [])].map(item => typeof item === 'string' ? 'text' : item.i || 'unknown'))],
+    audioCount: urls.length,
+  });
+  if (urls.length) return [{ rem, urls }];
+  if (depth >= 2) return [];
+  const matches: AudioMatch[] = [];
+  // Recording containers can put their player in a child Rem or reference a file Rem.
+  const references = [...(rem.text || []), ...(rem.backText || [])]
+    .filter((item): item is Extract<typeof item, { i: 'q' }> => typeof item === 'object' && item.i === 'q')
+    .map(item => item._id);
+  for (const id of references) {
+    const referenced = await lookup(id);
+    if (referenced) matches.push(...await findAudioInContainer(referenced, lookup, diagnostics, depth + 1, seen));
   }
-  if (!urls.length) throw new Error('Rem ngay phía trước không chứa audio nhúng. Lệnh hỗ trợ audio thêm bằng /audio.');
-  if (urls.length > 1) throw new Error('Rem có nhiều audio. Hãy tách mỗi audio sang một Rem để chọn đúng bản cần chép lời.');
-  return { sourceRemId: source._id, targetRemId: focused._id, audioUrl: urls[0] };
+  if (includeChildren) for (const child of await orderedChildren(rem, lookup)) {
+    matches.push(...await findAudioInContainer(child, lookup, diagnostics, depth + 1, seen));
+  }
+  return matches;
+}
+
+function selectAudio(matches: AudioMatch[], targetRemId: string): TranscriptSource | undefined {
+  const unique = new Map<string, { rem: PluginRem; url: string }>();
+  for (const match of matches) for (const url of match.urls) unique.set(url, { rem: match.rem, url });
+  if (unique.size > 1) throw new Error('Rem có nhiều audio. Hãy chọn Rem của đúng Audio Clip hoặc tách mỗi audio sang một Rem.');
+  const selected = [...unique.values()][0];
+  return selected && { sourceRemId: selected.rem._id, targetRemId, audioUrl: selected.url };
+}
+
+/** Resolve a child under an audio clip as well as an actual previous sibling. */
+export async function resolveTranscriptSource(plugin: RNPlugin, diagnostics: AudioResolutionDiagnostics = { error: '', inspected: [] }): Promise<TranscriptSource> {
+  const cache = new Map<string, Promise<PluginRem | undefined>>();
+  const lookup: RemLookup = id => {
+    if (!cache.has(id)) cache.set(id, plugin.rem.findOne(id).catch(() => undefined));
+    return cache.get(id)!;
+  };
+  const selection = await plugin.editor?.getSelection().catch(() => undefined);
+  const focusedSnapshot = await plugin.focus.getFocusedRem();
+  // Slash-menu focus can lag behind the editor; prefer the editor's explicit text Rem.
+  const selectedId = selection?.type === 'Text' && typeof selection.remId === 'string' ? selection.remId : undefined;
+  const focused = (selectedId ? await lookup(selectedId) : undefined) ||
+    (focusedSnapshot ? await lookup(focusedSnapshot._id) || focusedSnapshot : undefined);
+  if (!focused) throw new Error('Đặt con trỏ ở Rem chứa audio hoặc Rem ngay bên dưới audio.');
+  diagnostics.focusedRemId = focused._id;
+  const own = selectAudio(await findAudioInContainer(focused, lookup, diagnostics), focused._id);
+  if (own) return own;
+
+  const parent = await focused.getParentRem().catch(() => undefined) || (focused.parent ? await lookup(focused.parent) : undefined);
+  const portal = await plugin.focus.getFocusedPortal().catch(() => undefined);
+  diagnostics.parentRemId = parent?._id;
+  diagnostics.portalRemId = portal?._id;
+
+  // An indented blank Rem below an Audio Clip has the clip as its parent, not a previous sibling.
+  // Only direct media/references on the parent count here; scanning all parent children could select a different recording.
+  if (parent) {
+    const containing = selectAudio(await findAudioInContainer(parent, lookup, diagnostics, 0, new Set([focused._id]), false), focused._id);
+    if (containing) return containing;
+  }
+
+  let previous: PluginRem | undefined;
+  let foundPosition = false;
+  if (portal) {
+    const visible = await focused.visibleSiblingRem(portal._id).catch(() => []);
+    const index = visible.findIndex(rem => rem._id === focused._id);
+    if (index >= 0) {
+      foundPosition = true; previous = visible[index - 1]; diagnostics.siblingStrategy = 'visible-siblings';
+    } else if (visible.length) {
+      const position = await focused.positionAmongstVisibleSiblings?.(portal._id).catch(() => undefined);
+      if (typeof position === 'number' && Number.isInteger(position) && position >= 0 && position <= visible.length) {
+        foundPosition = true; previous = visible[position - 1]; diagnostics.siblingStrategy = 'visible-sibling-position';
+      }
+    }
+  }
+  // Some RemNote versions return visible siblings without the focused Rem (or [] for a normal document).
+  if (!foundPosition && parent) {
+    const siblings = await orderedChildren(parent, lookup);
+    const index = siblings.findIndex(rem => rem._id === focused._id);
+    if (index >= 0) {
+      foundPosition = true; previous = siblings[index - 1]; diagnostics.siblingStrategy = 'parent-children';
+    }
+    if (!foundPosition) {
+      const indexFromSdk = await focused.positionAmongstSiblings(portal?._id).catch(() => undefined);
+      if (typeof indexFromSdk === 'number' && Number.isInteger(indexFromSdk) && indexFromSdk >= 0) {
+        // A new blank editor Rem may not have reached parent's children yet.
+        const excludesFocused = siblings.every(rem => rem._id !== focused._id);
+        if (excludesFocused && indexFromSdk <= siblings.length) {
+          foundPosition = true; previous = siblings[indexFromSdk - 1]; diagnostics.siblingStrategy = 'position-amongst-siblings';
+        }
+      }
+    }
+  }
+  if (previous) {
+    const source = selectAudio(await findAudioInContainer(previous, lookup, diagnostics), focused._id);
+    if (source) return source;
+    throw new Error('Rem ngay phía trước không chứa audio. Đặt con trỏ trên Audio Clip hoặc ngay bên dưới clip cần chép lời.');
+  }
+  throw new Error('Chưa xác định được audio ở vị trí con trỏ. Hãy chọn dòng Audio Clip rồi gọi lại /deepseek-transcript; chi tiết đã được mở trong sidebar.');
 }
 
 export async function openTranscriptCommand(plugin: RNPlugin, action: TranscriptRequest['action']): Promise<void> {
+  const diagnostics: AudioResolutionDiagnostics = { error: '', inspected: [] };
   try {
-    const source = await resolveTranscriptSource(plugin);
+    const source = await resolveTranscriptSource(plugin, diagnostics);
+    await plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, null);
     const request: TranscriptRequest = {
       ...source, action, requestId: Date.now() * 1000 + Math.floor(Math.random() * 1000), createdAt: Date.now(),
     };
@@ -35,6 +160,9 @@ export async function openTranscriptCommand(plugin: RNPlugin, action: Transcript
     await plugin.storage.setLocal(TRANSCRIPT_LAST_KEY, source);
     await plugin.window.openWidgetInRightSidebar(TRANSCRIPT_WIDGET);
   } catch (error: any) {
+    diagnostics.error = error?.message || 'Không tìm được audio.';
+    await plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, diagnostics).catch(() => undefined);
+    await plugin.window.openWidgetInRightSidebar(TRANSCRIPT_WIDGET).catch(() => undefined);
     await plugin.app.toast(error?.message || 'Không mở được audio transcript.');
   }
 }
@@ -43,7 +171,7 @@ export async function openTranscriptCommand(plugin: RNPlugin, action: Transcript
 export async function saveTranscriptToRem(plugin: RNPlugin, record: TranscriptRecord): Promise<string> {
   if (!record.complete || !record.text.trim()) throw new Error('Chưa có transcript hoàn chỉnh để chèn.');
   const audioRem = await plugin.rem.findOne(record.sourceRemId);
-  if (!audioRem || !getAudioUrls(audioRem.text, audioRem.backText).includes(record.audioUrl)) {
+  if (!audioRem || !(await readRemAudioUrls(audioRem)).includes(record.audioUrl)) {
     throw new Error('Audio gốc đã bị xóa hoặc thay đổi. Transcript vẫn ở sidebar; có thể sao chép nội dung.');
   }
   const existingHeader = record.savedRemId ? await plugin.rem.findOne(record.savedRemId) : undefined;
