@@ -12,7 +12,16 @@ export interface AudioResolutionDiagnostics {
   parentRemId?: string;
   portalRemId?: string;
   siblingStrategy?: string;
-  inspected: Array<{ remId: string; parentId: string | null; childCount: number; richTextKinds: string[]; audioCount: number }>;
+  inspected: Array<{
+    remId: string;
+    parentId: string | null;
+    childCount: number;
+    richTextKinds: string[];
+    audioCount: number;
+    sourceCount: number;
+    sourceRemIds: string[];
+    sourceLookupFailed?: boolean;
+  }>;
 }
 
 type AudioMatch = { rem: PluginRem; urls: string[] };
@@ -48,14 +57,29 @@ async function findAudioInContainer(rem: PluginRem, lookup: RemLookup, diagnosti
   if (seen.size >= 30) throw new Error('Audio Clip chứa quá nhiều Rem con hoặc tham chiếu. Hãy chọn trực tiếp dòng chứa player audio.');
   seen.add(rem._id);
   const urls = await readRemAudioUrls(rem);
+  let sources: PluginRem[] = [];
+  let sourceLookupFailed = false;
+  if (!urls.length && depth < 2) {
+    try { sources = await rem.getSources?.() || []; }
+    catch { sourceLookupFailed = true; }
+  }
   if (diagnostics.inspected.length < 40) diagnostics.inspected.push({
     remId: rem._id, parentId: rem.parent, childCount: rem.children?.length || 0,
     richTextKinds: [...new Set([...(rem.text || []), ...(rem.backText || [])].map(item => typeof item === 'string' ? 'text' : item.i || 'unknown'))],
     audioCount: urls.length,
+    sourceCount: sources.length,
+    sourceRemIds: sources.map(source => source._id),
+    ...(sourceLookupFailed ? { sourceLookupFailed: true } : {}),
   });
   if (urls.length) return [{ rem, urls }];
   if (depth >= 2) return [];
   const matches: AudioMatch[] = [];
+  // Uploaded/recorded Audio Clips render the player in rn-editor__rem_sources.
+  // Those files are Sources, not text references or hierarchy children.
+  for (const source of sources) {
+    const sourceRem = await lookup(source._id) || source;
+    matches.push(...await findAudioInContainer(sourceRem, lookup, diagnostics, depth + 1, seen));
+  }
   // Recording containers can put their player in a child Rem or reference a file Rem.
   const references = [...(rem.text || []), ...(rem.backText || [])]
     .filter((item): item is Extract<typeof item, { i: 'q' }> => typeof item === 'object' && item.i === 'q')
@@ -101,13 +125,6 @@ export async function resolveTranscriptSource(plugin: RNPlugin, diagnostics: Aud
   diagnostics.parentRemId = parent?._id;
   diagnostics.portalRemId = portal?._id;
 
-  // An indented blank Rem below an Audio Clip has the clip as its parent, not a previous sibling.
-  // Only direct media/references on the parent count here; scanning all parent children could select a different recording.
-  if (parent) {
-    const containing = selectAudio(await findAudioInContainer(parent, lookup, diagnostics, 0, new Set([focused._id]), false), focused._id);
-    if (containing) return containing;
-  }
-
   let previous: PluginRem | undefined;
   let foundPosition = false;
   if (portal) {
@@ -143,6 +160,15 @@ export async function resolveTranscriptSource(plugin: RNPlugin, diagnostics: Aud
   if (previous) {
     const source = selectAudio(await findAudioInContainer(previous, lookup, diagnostics), focused._id);
     if (source) return source;
+  }
+  // An indented blank Rem can address its containing Audio Clip. Prefer an explicit
+  // preceding recording first: a document-level Source must not override that clip.
+  // Do not scan the parent's other hierarchy children.
+  if (parent) {
+    const containing = selectAudio(await findAudioInContainer(parent, lookup, diagnostics, 0, new Set([focused._id]), false), focused._id);
+    if (containing) return containing;
+  }
+  if (previous) {
     throw new Error('Rem ngay phía trước không chứa audio. Đặt con trỏ trên Audio Clip hoặc ngay bên dưới clip cần chép lời.');
   }
   throw new Error('Chưa xác định được audio ở vị trí con trỏ. Hãy chọn dòng Audio Clip rồi gọi lại /deepseek-transcript; chi tiết đã được mở trong sidebar.');

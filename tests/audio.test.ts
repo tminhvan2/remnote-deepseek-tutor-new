@@ -77,6 +77,7 @@ function remFixture() {
       setText: async (text: any[]) => { rem.text = text; },
       getParentRem: async () => rems.get(rem.parent),
       getChildrenRem: async () => rem.children.map((id: string) => rems.get(id)),
+      getSources: async () => [],
       visibleSiblingRem: async () => rems.get(rem.parent)?.getChildrenRem() || [],
       setParent: async (parent: string, position = 0) => {
         const previous = rems.get(rem.parent);
@@ -178,6 +179,70 @@ test('uploaded-file powerup is accepted for audio MIME or an audio filename, and
   assert.ok(await saveTranscriptToRem(plugin, fixture()));
   properties.Type = 'application/pdf'; properties.Name = 'document.pdf'; properties.URL = 'https://files.example/document.pdf';
   assert.deepEqual(await readRemAudioUrls(audio), []);
+});
+
+test('source-list Audio Clip resolves its attached recording without inline audio or hierarchy children', async () => {
+  const { plugin, rems, make } = remFixture();
+  const clip = rems.get('audio');
+  clip.text = ['Audio Clip: uploaded recording'];
+  assert.equal(clip.children.length, 0);
+  const file = make('recording-source', ['25 Sec Recording']);
+  file.hasPowerup = async (code: string) => code === 'f';
+  file.getPowerupProperty = async (_: string, slot: string) => ({
+    Type: 'audio/webm', Name: 'recording.webm', URL: fixture().audioUrl,
+  }[slot] || '');
+  clip.getSources = async () => [file];
+  const diagnostics = { error: '', inspected: [] } as Parameters<typeof resolveTranscriptSource>[1];
+  const source = await resolveTranscriptSource(plugin, diagnostics);
+  assert.equal(source.sourceRemId, 'recording-source');
+  assert.equal(source.targetRemId, 'command');
+  assert.equal(source.audioUrl, fixture().audioUrl);
+  const clipDiagnostic = diagnostics!.inspected.find(rem => rem.remId === 'audio');
+  assert.equal(clipDiagnostic?.sourceCount, 1);
+  assert.deepEqual(clipDiagnostic?.sourceRemIds, ['recording-source']);
+  assert.ok(!JSON.stringify(diagnostics).includes(fixture().audioUrl));
+  assert.ok(await saveTranscriptToRem(plugin, { ...fixture(), ...source }));
+  // A command on the title itself or inside its blank child addresses the same source.
+  plugin.focus.getFocusedRem = async () => clip;
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, file._id);
+  await rems.get('command').setParent('audio');
+  plugin.focus.getFocusedRem = async () => rems.get('command');
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, file._id);
+});
+
+test('source traversal ignores non-audio sources, handles cycles and refuses multiple audio attachments', async () => {
+  const { plugin, rems, make } = remFixture();
+  const clip = rems.get('audio');
+  clip.text = ['Audio Clip'];
+  const pdf = make('pdf-source', ['Lecture slides']);
+  pdf.hasPowerup = async () => true;
+  pdf.getPowerupProperty = async (_: string, slot: string) => ({ Type: 'application/pdf', Name: 'slides.pdf', URL: 'https://files.example/slides.pdf' }[slot] || '');
+  const recording = make('recording-source', [{ i: 'a', url: fixture().audioUrl }]);
+  clip.getSources = async () => [clip, pdf, recording];
+  assert.equal((await resolveTranscriptSource(plugin)).sourceRemId, recording._id);
+  const other = make('other-recording-source', [{ i: 'a', url: 'https://files.example/other.webm' }]);
+  clip.getSources = async () => [recording, other];
+  await assert.rejects(resolveTranscriptSource(plugin), /nhiều audio/);
+});
+
+test('a document-level audio Source cannot override the immediately preceding Audio Clip', async () => {
+  const { plugin, rems, make } = remFixture();
+  const unrelated = make('document-recording', [{ i: 'a', url: 'https://files.example/document-recording.wav' }]);
+  rems.get('parent').getSources = async () => [unrelated];
+  const source = await resolveTranscriptSource(plugin);
+  assert.equal(source.sourceRemId, 'audio');
+  assert.equal(source.audioUrl, fixture().audioUrl);
+});
+
+test('a failed Sources lookup is shown in diagnostics and does not hide an available inline player child', async () => {
+  const { plugin, rems, make } = remFixture();
+  const clip = rems.get('audio');
+  clip.text = ['Audio Clip'];
+  clip.getSources = async () => { throw new Error('SDK source lookup failed'); };
+  make('player', [{ i: 'a', url: fixture().audioUrl }], 'audio');
+  const diagnostics = { error: '', inspected: [] } as Parameters<typeof resolveTranscriptSource>[1];
+  assert.equal((await resolveTranscriptSource(plugin, diagnostics)).sourceRemId, 'player');
+  assert.equal(diagnostics!.inspected.find(rem => rem.remId === 'audio')?.sourceLookupFailed, true);
 });
 
 test('editor selection wins over stale focus and an unrelated parent document does not supply another recording', async () => {

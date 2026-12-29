@@ -23,7 +23,7 @@ An AI Explain & Tutor plugin inside RemNote powered by your own **DeepSeek API k
 
 ### Audio transcript and dictation
 
-1. Add audio using `/audio` and place the cursor on the audio Rem, in an indented child directly under its Audio Clip, or in the next Rem at the same level. The resolver also supports player children/references and audio Uploaded File powerups.
+1. Add audio using `/audio` and place the cursor on the audio Rem, in an indented child directly under its Audio Clip, or in the next Rem at the same level. The resolver supports recordings attached through **Sources** (`getSources()`), player children/references, and audio Uploaded File powerups.
 2. Run `/deepseek-transcript`. The **Audio & Dictation** sidebar loads the file, converts it to mono PCM16 WAV, and calls DeepSeek Speech to Text using your existing key. It inserts a new **Transcript** Rem below the command Rem, with timestamped child Rems. Existing notes are preserved.
 3. For long recordings, requests use contiguous 110-second chunks. Cancel/resume keeps completed chunks on this device. Running the command again opens its cached result; **Nhận diện lại (gọi API)** explicitly starts another paid transcription.
 4. Run `/deepseek-dictation` on the audio or immediately below it to practice words, phrases, or sentences. Practice supports replay, looping, speed control, hidden answers, and typing checks. Practice itself never calls an API.
