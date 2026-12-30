@@ -6,12 +6,15 @@ import { DictationPractice } from '../src/components/DictationPractice';
 import {
   ASR_SAMPLE_RATE, audioChunkRanges, buildAsrUrl, buildDictationExercises, buildDictationUnits, encodeMonoWav, getAudioUrls,
   normalizeDictation, parseAsrResponse, parseTimestampJson, scoreDictation, transcriptStorageKey, transcriptSyncedKey,
-  formatDictationTime,
+  formatDictationTime, TRANSCRIPT_REQUEST_KEY,
   type TranscriptRecord,
 } from '../src/lib/transcript';
 import { requestAsr, transcribeAudio } from '../src/lib/audioTranscription';
 import { loadTranscriptionSettings, registerPluginSettings, SETTING_IDS, STORAGE_KEYS } from '../src/lib/settings';
-import { loadSyncedTranscript, openTranscriptCommand, readRemAudioUrls, resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY } from '../src/lib/transcriptRem';
+import {
+  loadSyncedTranscript, openTranscriptCommand, readRemAudioUrls, rememberActiveCursorRem,
+  resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_ACTIVE_CURSOR_KEY, TRANSCRIPT_RESOLUTION_KEY,
+} from '../src/lib/transcriptRem';
 import { parseSavedTranscript, serializeTranscript } from '../src/lib/transcriptPortable';
 import { selectVocabularyGaps, IELTS_STUDY_ENTRY_COUNT, IELTS_VOCABULARY_SOURCE_COUNTS } from '../src/lib/ieltsVocabulary';
 import { IELTS_STUDY_PHRASES, IELTS_VOCABULARY_FAMILIES } from '../src/data/ieltsVocabulary';
@@ -479,6 +482,53 @@ test('dictation command on the code block or readable transcript opens saved dat
     assert.equal(session.get(TRANSCRIPT_RESOLUTION_KEY), null);
   }
   assert.equal(opened, 3);
+});
+
+test('sidebar cursor reload switches between multiple audios on one page even after iframe click blurs focus', async () => {
+  const { plugin, rems, local, make } = remFixture();
+  const audio2 = make('audio-2', [{ i: 'a', url: 'https://files.example/second.wav' }], 'parent');
+  const cmd2 = make('command-2', [''], 'parent');
+  const record1 = fixture();
+  await saveTranscriptToRem(plugin, record1);
+  const record2: TranscriptRecord = {
+    version: 1, sourceRemId: audio2._id, targetRemId: cmd2._id, audioUrl: 'https://files.example/second.wav',
+    duration: 24.5, text: 'Number four. Look at the picture.',
+    chunks: [{ start: 0, end: 24.5, text: 'Number four. Look at the picture.' }], complete: true, updatedAt: 2,
+  };
+  await saveTranscriptToRem(plugin, record2);
+
+  const session = new Map<string, any>();
+  plugin.storage.setSession = async (key: string, value: any) => { session.set(key, value); };
+  plugin.storage.getSession = async (key: string) => session.get(key);
+  let opened = 0;
+  plugin.window = { openWidgetInRightSidebar: async () => { opened++; } };
+  plugin.app = { toast: async () => {} };
+
+  // User clicks on the second Transcript header in the editor; index listener remembers cursor Rem.
+  plugin.focus.getFocusedRem = async () => rems.get(record2.savedRemId!);
+  assert.equal(await rememberActiveCursorRem(plugin), record2.savedRemId);
+  assert.equal(session.get(TRANSCRIPT_ACTIVE_CURSOR_KEY)?.remId, record2.savedRemId);
+
+  // Clicking the sidebar button can clear live editor selection/focus; saved cursor must not be clobbered.
+  plugin.focus.getFocusedRem = async () => undefined;
+  assert.equal(await rememberActiveCursorRem(plugin), undefined);
+  assert.equal(session.get(TRANSCRIPT_ACTIVE_CURSOR_KEY)?.remId, record2.savedRemId);
+
+  local.clear();
+  await openTranscriptCommand(plugin, 'practice', { useSavedCursorFallback: true, openSidebar: false });
+  assert.equal(opened, 0);
+  assert.equal(session.get(TRANSCRIPT_RESOLUTION_KEY), null);
+  assert.equal(session.get(TRANSCRIPT_REQUEST_KEY)?.sourceRemId, 'audio-2');
+  assert.equal(local.get(transcriptStorageKey('audio-2'))?.text, record2.text);
+
+  // Moving cursor onto Audio Clip 1 directly also switches back to Audio Clip 1 without calling openSidebar.
+  plugin.focus.getFocusedRem = async () => rems.get('audio');
+  await rememberActiveCursorRem(plugin);
+  plugin.focus.getFocusedRem = async () => undefined;
+  await openTranscriptCommand(plugin, 'practice', { useSavedCursorFallback: true, openSidebar: false });
+  assert.equal(opened, 0);
+  assert.equal(session.get(TRANSCRIPT_RESOLUTION_KEY), null);
+  assert.equal(session.get(TRANSCRIPT_REQUEST_KEY)?.sourceRemId, 'audio');
 });
 
 test('alignment edits update the existing code block and readable Rem without adding duplicates', async () => {

@@ -38,9 +38,23 @@
 .at-row .at-field { margin: 0; }
 .at-field select { display: block; width: 100%; margin-top: 6px; padding: 6px 10px; min-height: 36px; }
 .at-root textarea { display: block; width: 100%; padding: 10px; resize: vertical; min-height: 90px; }
-.at-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--at-border); margin: 20px 0 16px; }
-.at-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 0; color: var(--at-muted); }
+.at-tabs-bar {
+  position: sticky; top: -20px; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  background: var(--at-bg); border-bottom: 1px solid var(--at-border);
+  margin: 16px -16px; padding: 8px 16px 0;
+}
+.at-tabs { display: flex; gap: 20px; }
+.at-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 0; color: var(--at-muted); background: transparent; }
 .at-tabs button[aria-pressed=true] { border-bottom-color: var(--at-ink); color: var(--at-ink); }
+.at-root button.at-cursor-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 28px; padding: 3px 10px; margin-bottom: 6px;
+  border-radius: 999px; font-size: 12.5px;
+  border-color: var(--at-border); background: var(--at-soft); color: var(--at-ink);
+}
+.at-root button.at-cursor-btn svg { width: 14px; height: 14px; flex: none; }
+.at-root button.at-cursor-btn:hover:not(:disabled) { border-color: var(--at-green); color: var(--at-green); background: color-mix(in srgb, var(--at-green) 10%, var(--at-bg)); }
 .at-check { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
 .at-check input { width: 16px; height: 16px; accent-color: var(--at-ink); }
 .at-notice, .at-feedback, .at-empty { background: var(--at-soft); border-radius: 8px; padding: 12px; }
@@ -100,6 +114,7 @@
 @media (max-width: 480px) {
   .at-root button, .at-root select, .at-check { min-height: 44px; }
   .at-root { padding: 16px; }
+  .at-tabs-bar { top: -16px; }
   .at-player-card { padding: 12px; }
   .at-player-bar { grid-template-columns: 44px 36px minmax(45px, 1fr) 54px 36px; }
   .at-play-time { grid-column: 3 / 6; grid-row: 2; text-align: right; }

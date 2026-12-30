@@ -31,7 +31,12 @@ import {
   WIDGET_IDS,
 } from '../lib/settings';
 import type { TutorAction } from '../lib/types';
-import { openTranscriptCommand, TRANSCRIPT_RESOLUTION_KEY } from '../lib/transcriptRem';
+import {
+  openTranscriptCommand,
+  rememberActiveCursorRem,
+  TRANSCRIPT_ACTIVE_CURSOR_KEY,
+  TRANSCRIPT_RESOLUTION_KEY,
+} from '../lib/transcriptRem';
 import { TRANSCRIPT_REQUEST_KEY, TRANSCRIPT_WIDGET } from '../lib/transcript';
 
 function buildFloatingExplainBarCss(): string {
@@ -193,6 +198,7 @@ async function onActivate(plugin: ReactRNPlugin) {
   await plugin.storage.setSession(STORAGE_KEYS.ACTIVE_REQUEST, null).catch(() => undefined);
   await plugin.storage.setSession(TRANSCRIPT_REQUEST_KEY, null).catch(() => undefined);
   await plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, null).catch(() => undefined);
+  await plugin.storage.setSession(TRANSCRIPT_ACTIVE_CURSOR_KEY, null).catch(() => undefined);
 
   const iconUrl = getPluginIconUrl(plugin);
   await plugin.app.registerWidget(TRANSCRIPT_WIDGET, WidgetLocation.RightSidebar, {
@@ -245,9 +251,10 @@ async function onActivate(plugin: ReactRNPlugin) {
   await plugin.app.registerCSS('deepseek-floating-explain-anchor', buildFloatingExplainBarCss());
 
   plugin.event.addListener(AppEvents.EditorSelectionChanged, undefined, () => {
-    // Capture the exact highlighted text immediately (no debounce) so fast clicks
-    // into any plugin iframe never lose the highlighted phrase.
+    // Capture the exact highlighted text and active cursor Rem immediately (no debounce)
+    // so fast clicks into any plugin iframe never lose editor context.
     captureLiveTextSelectionIfAny(plugin).catch(() => undefined);
+    rememberActiveCursorRem(plugin).catch(() => undefined);
 
     if (selectionDebounceTimer) {
       clearTimeout(selectionDebounceTimer);
@@ -255,6 +262,10 @@ async function onActivate(plugin: ReactRNPlugin) {
     selectionDebounceTimer = setTimeout(() => {
       syncFloatingExplainButton(plugin).catch(() => undefined);
     }, 120);
+  });
+
+  plugin.event.addListener(AppEvents.FocusedRemChange, undefined, () => {
+    rememberActiveCursorRem(plugin).catch(() => undefined);
   });
 
   plugin.event.addListener(GlobalEvent.URLChange, undefined, () => {

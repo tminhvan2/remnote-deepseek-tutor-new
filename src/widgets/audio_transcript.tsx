@@ -6,7 +6,13 @@ import { DictationPractice } from '../components/DictationPractice';
 import { checkAudioAbort, transcribeAudio } from '../lib/audioTranscription';
 import { copyTextReliably } from '../lib/clipboard';
 import { getAudioIconUrl, loadTranscriptionSettings, STORAGE_KEYS } from '../lib/settings';
-import { loadSyncedTranscript, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY, type AudioResolutionDiagnostics } from '../lib/transcriptRem';
+import {
+  loadSyncedTranscript,
+  openTranscriptCommand,
+  saveTranscriptToRem,
+  TRANSCRIPT_RESOLUTION_KEY,
+  type AudioResolutionDiagnostics,
+} from '../lib/transcriptRem';
 import { serializeTranscript } from '../lib/transcriptPortable';
 import {
   TRANSCRIPT_CONSUMED_KEY, TRANSCRIPT_LAST_KEY, TRANSCRIPT_REQUEST_KEY,
@@ -23,6 +29,7 @@ export function AudioTranscriptWidget() {
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingRecord, setLoadingRecord] = useState(false);
+  const [reloadingCursor, setReloadingCursor] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -165,6 +172,18 @@ export function AudioTranscriptWidget() {
   }
 
   const disabled = busy || saving || loadingRecord;
+  async function reloadFromCursor(action: TranscriptRequest['action']) {
+    if (disabled || reloadingCursor) return;
+    setReloadingCursor(true);
+    setError('');
+    try {
+      await openTranscriptCommand(plugin, action, { useSavedCursorFallback: true, openSidebar: false });
+    } catch (err: any) {
+      if (mounted.current) setError(err?.message || 'Không đọc được audio tại vị trí con trỏ.');
+    } finally {
+      if (mounted.current) setReloadingCursor(false);
+    }
+  }
   async function saveKey(remove = false) {
     if (savingKey || disabled) return;
     setSavingKey(true); setError('');
@@ -197,13 +216,36 @@ export function AudioTranscriptWidget() {
       </details>
     </section>}
     {!source || resolution?.error ? <div className="at-empty">
-      <p>Đặt con trỏ ở Rem ngay dưới audio, rồi chạy <strong>/deepseek-transcript</strong>.</p>
-      <p className="at-meta">Dùng /deepseek-dictation để mở bài luyện từ bản chép lời có sẵn.</p>
+      <p>Đặt con trỏ ở Audio Clip, mục Transcript hoặc Rem ngay dưới audio, rồi bấm <strong>Tải tại con trỏ</strong> (hoặc chạy <strong>/deepseek-dictation</strong>).</p>
+      <div className="at-row">
+        <button type="button" className="at-primary" disabled={disabled || reloadingCursor} onClick={() => void reloadFromCursor('practice')}>
+          {reloadingCursor ? 'Đang tìm audio…' : 'Tải dictation tại con trỏ'}
+        </button>
+        {source && resolution?.error && <button type="button" disabled={disabled || reloadingCursor} onClick={() => void plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, null)}>Quay lại audio trước</button>}
+      </div>
+      <p className="at-meta">Không tự gọi API nhận diện; dùng bản chép lời đã lưu nếu có.</p>
     </div> : <>
-      <div className="at-row at-between"><button onClick={() => void plugin.rem.findOne(source.sourceRemId).then(rem => rem?.openRemInContext()).catch(() => setError('Không mở được Rem audio gốc.'))}>Mở Rem audio</button>
+      <div className="at-row at-between"><button type="button" onClick={() => void plugin.rem.findOne(source.sourceRemId).then(rem => rem?.openRemInContext()).catch(() => setError('Không mở được Rem audio gốc.'))}>Mở Rem audio</button>
         {record && <span className="at-meta">{formatAudioTime(record.duration)} · {record.chunks.length} đoạn{!record.complete ? ' · chưa xong' : ''}</span>}</div>
-      <nav className="at-tabs" aria-label="Audio"><button aria-pressed={tab === 'transcript'} onClick={() => setTab('transcript')}>Transcript</button>
-        <button aria-pressed={tab === 'practice'} onClick={() => setTab('practice')}>Dictation</button></nav>
+      <div className="at-tabs-bar">
+        <nav className="at-tabs" aria-label="Audio">
+          <button type="button" aria-pressed={tab === 'transcript'} onClick={() => setTab('transcript')}>Transcript</button>
+          <button type="button" aria-pressed={tab === 'practice'} onClick={() => setTab('practice')}>Dictation</button>
+        </nav>
+        <button
+          type="button"
+          className="at-cursor-btn"
+          disabled={disabled || reloadingCursor}
+          title="Tải lại audio hoặc bài dictation tại vị trí con trỏ đang đứng trên trang"
+          aria-label="Tải audio hoặc dictation tại vị trí con trỏ đang đứng"
+          onClick={() => void reloadFromCursor(tab === 'practice' ? 'practice' : 'transcribe')}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+            <path d="M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>{reloadingCursor ? 'Đang tải…' : 'Tải tại con trỏ'}</span>
+        </button>
+      </div>
       {record && record.provider !== 'deepgram' && <p className="at-notice">Transcript cũ vẫn dùng được. Chọn Nhận diện lại để lấy timestamp từng từ bằng Deepgram (gọi API).</p>}
       {busy && <button disabled={saving} onClick={() => controller.current?.abort()}>Dừng nhận diện</button>}
       {tab === 'transcript' ? <section aria-label="Bản chép lời">
@@ -238,7 +280,10 @@ export function AudioTranscriptWidget() {
         </>}
       </section> : record?.complete ? <DictationPractice key={record.sourceRemId} record={record} audioUrl={fileUrl || record.audioUrl}
         onAlignmentChange={async alignment => { const next = { ...record, ...alignment, saveComplete: false, updatedAt: Date.now() }; await checkpoint(next); await insert(next); }} />
-        : <p className="at-empty">Chưa có bản chép lời hoàn chỉnh. Mở tab Transcript để nhận diện audio.</p>}
+        : <div className="at-empty">
+          <p>Chưa có bản chép lời hoàn chỉnh cho audio này. Mở tab Transcript để nhận diện audio.</p>
+          <button type="button" onClick={() => setTab('transcript')}>Mở tab Transcript</button>
+        </div>}
     </>}
   </main>;
 }

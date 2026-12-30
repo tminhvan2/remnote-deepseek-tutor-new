@@ -6,6 +6,79 @@ import {
 import { parseSavedTranscript, serializeTranscript, TRANSCRIPT_FORMAT } from './transcriptPortable';
 
 export const TRANSCRIPT_RESOLUTION_KEY = 'deepseek_transcript_resolution_v1';
+export const TRANSCRIPT_ACTIVE_CURSOR_KEY = 'deepseek_transcript_active_cursor_v1';
+
+interface SavedCursorLocation {
+  remId: string;
+  portalId?: string;
+  updatedAt: number;
+}
+
+const SAVED_CURSOR_MAX_AGE_MS = 30 * 60 * 1000;
+
+function extractSelectionRemId(selection: any): string | undefined {
+  if (!selection || typeof selection !== 'object') return undefined;
+  if (selection.type === 'Text' && typeof selection.remId === 'string' && selection.remId) {
+    return selection.remId;
+  }
+  if (
+    selection.type === 'Rem' &&
+    Array.isArray(selection.remIds) &&
+    selection.remIds.length === 1 &&
+    typeof selection.remIds[0] === 'string' &&
+    selection.remIds[0]
+  ) {
+    return selection.remIds[0];
+  }
+  return undefined;
+}
+
+/** Remember the last active editor Rem so clicking a sidebar button never loses cursor context. */
+export async function rememberActiveCursorRem(plugin: RNPlugin): Promise<string | undefined> {
+  const selection = await plugin.editor?.getSelection().catch(() => undefined);
+  const selectedId = extractSelectionRemId(selection);
+  const focused = selectedId ? undefined : await plugin.focus?.getFocusedRem().catch(() => undefined);
+  const remId = selectedId || focused?._id;
+  if (!remId) return undefined;
+  const portal = await plugin.focus?.getFocusedPortal().catch(() => undefined);
+  const payload: SavedCursorLocation = {
+    remId,
+    ...(portal?._id ? { portalId: portal._id } : {}),
+    updatedAt: Date.now(),
+  };
+  await plugin.storage?.setSession(TRANSCRIPT_ACTIVE_CURSOR_KEY, payload).catch(() => undefined);
+  return remId;
+}
+
+async function resolveActiveCursorRem(
+  plugin: RNPlugin,
+  lookup: RemLookup,
+  useSavedCursorFallback = false
+): Promise<{ focused?: PluginRem; savedPortalId?: string }> {
+  const selection = await plugin.editor?.getSelection().catch(() => undefined);
+  const focusedSnapshot = await plugin.focus.getFocusedRem().catch(() => undefined);
+  // Slash-menu focus can lag behind the editor; prefer the editor's explicit text/Rem selection.
+  const selectedId = extractSelectionRemId(selection);
+  const liveFocused =
+    (selectedId ? await lookup(selectedId) : undefined) ||
+    (focusedSnapshot ? (await lookup(focusedSnapshot._id)) || focusedSnapshot : undefined);
+  if (liveFocused) return { focused: liveFocused };
+  if (!useSavedCursorFallback) return {};
+  const saved = await plugin.storage
+    ?.getSession<SavedCursorLocation>(TRANSCRIPT_ACTIVE_CURSOR_KEY)
+    .catch(() => undefined);
+  if (
+    !saved ||
+    typeof saved.remId !== 'string' ||
+    !saved.remId ||
+    typeof saved.updatedAt !== 'number' ||
+    Date.now() - saved.updatedAt > SAVED_CURSOR_MAX_AGE_MS
+  ) {
+    return {};
+  }
+  const restored = await lookup(saved.remId);
+  return restored ? { focused: restored, savedPortalId: saved.portalId } : {};
+}
 
 function sameAudioFile(left: string, right: string): boolean {
   try { const a = new URL(left); const b = new URL(right); return a.origin === b.origin && a.pathname === b.pathname; }
@@ -157,25 +230,24 @@ function selectAudio(matches: AudioMatch[], targetRemId: string): TranscriptSour
 }
 
 /** Resolve a child under an audio clip as well as an actual previous sibling. */
-export async function resolveTranscriptSource(plugin: RNPlugin, diagnostics: AudioResolutionDiagnostics = { error: '', inspected: [] }): Promise<TranscriptSource> {
+export async function resolveTranscriptSource(
+  plugin: RNPlugin,
+  diagnostics: AudioResolutionDiagnostics = { error: '', inspected: [] },
+  options: { useSavedCursorFallback?: boolean } = {}
+): Promise<TranscriptSource> {
   const cache = new Map<string, Promise<PluginRem | undefined>>();
   const lookup: RemLookup = id => {
     if (!cache.has(id)) cache.set(id, plugin.rem.findOne(id).catch(() => undefined));
     return cache.get(id)!;
   };
-  const selection = await plugin.editor?.getSelection().catch(() => undefined);
-  const focusedSnapshot = await plugin.focus.getFocusedRem();
-  // Slash-menu focus can lag behind the editor; prefer the editor's explicit text Rem.
-  const selectedId = selection?.type === 'Text' && typeof selection.remId === 'string' ? selection.remId : undefined;
-  const focused = (selectedId ? await lookup(selectedId) : undefined) ||
-    (focusedSnapshot ? await lookup(focusedSnapshot._id) || focusedSnapshot : undefined);
+  const { focused, savedPortalId } = await resolveActiveCursorRem(plugin, lookup, options.useSavedCursorFallback);
   if (!focused) throw new Error('Đặt con trỏ ở Rem chứa audio hoặc Rem ngay bên dưới audio.');
   diagnostics.focusedRemId = focused._id;
   const own = selectAudio(await findAudioInContainer(focused, lookup, diagnostics), focused._id);
   if (own) return own;
 
   const parent = await focused.getParentRem().catch(() => undefined) || (focused.parent ? await lookup(focused.parent) : undefined);
-  const portal = await plugin.focus.getFocusedPortal().catch(() => undefined);
+  const portal = await plugin.focus.getFocusedPortal().catch(() => undefined) || (savedPortalId ? await lookup(savedPortalId) : undefined);
   diagnostics.parentRemId = parent?._id;
   diagnostics.portalRemId = portal?._id;
 
@@ -228,13 +300,23 @@ export async function resolveTranscriptSource(plugin: RNPlugin, diagnostics: Aud
   throw new Error('Chưa xác định được audio ở vị trí con trỏ. Hãy chọn dòng Audio Clip rồi gọi lại /deepseek-transcript; chi tiết đã được mở trong sidebar.');
 }
 
-export async function openTranscriptCommand(plugin: RNPlugin, action: TranscriptRequest['action']): Promise<void> {
+export async function openTranscriptCommand(
+  plugin: RNPlugin,
+  action: TranscriptRequest['action'],
+  options: { useSavedCursorFallback?: boolean; openSidebar?: boolean } = {}
+): Promise<void> {
   const diagnostics: AudioResolutionDiagnostics = { error: '', inspected: [] };
+  const shouldOpenSidebar = options.openSidebar !== false;
   try {
-    const selection = await plugin.editor?.getSelection().catch(() => undefined);
-    const focused = selection?.type === 'Text' ? await plugin.rem.findOne(selection.remId) : await plugin.focus.getFocusedRem();
-    const parent = await focused?.getParentRem();
-    const embedded = focused ? await findTranscriptInRems([focused, parent?.text?.join('') === 'Transcript' ? parent : undefined], undefined, 1) : null;
+    const cache = new Map<string, Promise<PluginRem | undefined>>();
+    const lookup: RemLookup = id => {
+      if (!cache.has(id)) cache.set(id, plugin.rem.findOne(id).catch(() => undefined));
+      return cache.get(id)!;
+    };
+    const { focused } = await resolveActiveCursorRem(plugin, lookup, options.useSavedCursorFallback);
+    const parent = await focused?.getParentRem().catch(() => undefined);
+    const parentTitle = (parent?.text || []).filter((part): part is string => typeof part === 'string').join('').trim();
+    const embedded = focused ? await findTranscriptInRems([focused, parentTitle === 'Transcript' ? parent : undefined], undefined, 1) : null;
     let source: TranscriptSource;
     if (embedded) {
       const audio = await plugin.rem.findOne(embedded.sourceRemId);
@@ -243,18 +325,18 @@ export async function openTranscriptCommand(plugin: RNPlugin, action: Transcript
       if (!audioUrl) throw new Error('Code block đã có transcript nhưng không tìm thấy đúng audio gốc. Hãy mở Rem audio hoặc khôi phục file gốc.');
       source = { sourceRemId: embedded.sourceRemId, targetRemId: embedded.targetRemId, audioUrl };
       await plugin.storage.setLocal(transcriptStorageKey(source.sourceRemId), { ...embedded, ...source });
-    } else source = await resolveTranscriptSource(plugin, diagnostics);
+    } else source = await resolveTranscriptSource(plugin, diagnostics, { useSavedCursorFallback: options.useSavedCursorFallback });
     await plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, null);
     const request: TranscriptRequest = {
       ...source, action, requestId: Date.now() * 1000 + Math.floor(Math.random() * 1000), createdAt: Date.now(),
     };
     await plugin.storage.setSession(TRANSCRIPT_REQUEST_KEY, request);
     await plugin.storage.setLocal(TRANSCRIPT_LAST_KEY, source);
-    await plugin.window.openWidgetInRightSidebar(TRANSCRIPT_WIDGET);
+    if (shouldOpenSidebar) await plugin.window.openWidgetInRightSidebar(TRANSCRIPT_WIDGET);
   } catch (error: any) {
     diagnostics.error = error?.message || 'Không tìm được audio.';
     await plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, diagnostics).catch(() => undefined);
-    await plugin.window.openWidgetInRightSidebar(TRANSCRIPT_WIDGET).catch(() => undefined);
+    if (shouldOpenSidebar) await plugin.window.openWidgetInRightSidebar(TRANSCRIPT_WIDGET).catch(() => undefined);
     await plugin.app.toast(error?.message || 'Không mở được audio transcript.');
   }
 }
