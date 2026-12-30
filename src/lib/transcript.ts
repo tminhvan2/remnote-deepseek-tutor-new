@@ -237,12 +237,27 @@ export interface DictationUnit {
   start?: number;
   end?: number;
   timing: 'word' | 'segment' | 'chunk';
+  wordTimings?: TimedText[];
 }
 
 export interface DictationExercise extends DictationUnit {
   context: string[];
   blanks: VocabularyGap[];
   sentenceText: string;
+}
+
+/** Exact spoken timing of the word at `blankIndex` (for Ctrl/⌘ + Space blank replay). */
+export function getBlankWordTiming(exercise: DictationExercise, blankIndex: number): TimedText | undefined {
+  if (!exercise.wordTimings?.length || blankIndex < 0) return undefined;
+  let cursor = 0;
+  for (const blank of exercise.blanks) {
+    const len = blank.end - blank.start;
+    if (blankIndex < cursor + len) {
+      return exercise.wordTimings[blank.start + (blankIndex - cursor)];
+    }
+    cursor += len;
+  }
+  return undefined;
 }
 
 /** One exercise per sentence. Playback always covers the sentence, regardless of its gaps. */
@@ -297,7 +312,17 @@ export function buildDictationUnits(record: TranscriptRecord, mode: DictationMod
     let group: TimedText[] = [];
     const flush = () => {
       if (!group.length) return;
-      units.push({ text: group.map(w => w.text).join(' '), start: group[0].start, end: group[group.length - 1].end, timing: 'word' });
+      const wordTimings = group.flatMap(w => {
+        const tokens = w.text.match(/\S+/gu) || [];
+        return tokens.map(token => ({ text: token, start: w.start, end: w.end }));
+      });
+      units.push({
+        text: group.map(w => w.text).join(' '),
+        start: group[0].start,
+        end: group[group.length - 1].end,
+        timing: 'word',
+        wordTimings,
+      });
       group = [];
     };
     const size = Number.isFinite(phraseWords) ? Math.max(2, Math.min(12, Math.floor(phraseWords))) : 5;

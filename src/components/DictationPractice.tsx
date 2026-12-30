@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  buildDictationExercises, buildDictationUnits, formatDictationTime, normalizeDictation, parseTimestampJson, scoreDictation,
-  type TranscriptRecord,
+  buildDictationExercises, buildDictationUnits, formatDictationTime, getBlankWordTiming, normalizeDictation,
+  parseTimestampJson, scoreDictation, type TranscriptRecord,
 } from '../lib/transcript';
 import {
   ALL_VOCABULARY_SOURCES,
@@ -76,6 +76,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   autoPlayRef.current = autoPlay;
   speedRef.current = speed;
   const playGeneration = useRef(0);
+  const loopableRef = useRef(true);
   const activeBlankRef = useRef(0);
   const lastSentenceKeyRef = useRef('');
 
@@ -141,7 +142,8 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   function shortcuts(e: React.KeyboardEvent) {
     if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
     const command = e.ctrlKey || e.metaKey;
-    if (e.key === 'F2' || (command && (e.code === 'Space' || e.key === ' '))) { e.preventDefault(); e.stopPropagation(); void play(); }
+    if (e.key === 'F2') { e.preventDefault(); e.stopPropagation(); void play(); }
+    else if (command && (e.code === 'Space' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); void playActiveBlank(); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); pause(); }
     else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); move(1); }
     else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); move(-1); }
@@ -175,16 +177,17 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     clearTimeout(stopTimer.current);
     clearTimeout(replayTimer.current);
     setPlaying(false);
-    if (loopRef.current && player) {
+    if (loopRef.current && loopableRef.current && player) {
       replayTimer.current = setTimeout(() => { void play(); }, 700);
     }
   }
 
-  async function play(isAuto = false) {
+  async function play(options: { isAuto?: boolean; range?: { start: number; end: number }; loopable?: boolean } = {}) {
     pause();
     if (!unit || !audio.current) return;
     const player = audio.current;
     const generation = playGeneration.current;
+    loopableRef.current = options.loopable ?? true;
     setError('');
     try {
       if (player.readyState < 1) {
@@ -203,8 +206,8 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
         });
       }
       if (generation !== playGeneration.current) return;
-      startRef.current = Math.max(0, (unit.start || 0) - .08);
-      endRef.current = Math.min(record.duration, (unit.end ?? record.duration) + .12);
+      startRef.current = options.range ? options.range.start : Math.max(0, (unit.start || 0) - .08);
+      endRef.current = options.range ? options.range.end : Math.min(record.duration, (unit.end ?? record.duration) + .12);
       player.playbackRate = speedRef.current;
       player.currentTime = startRef.current;
       await player.play();
@@ -214,9 +217,25 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
       focusInput(activeBlankRef.current);
     } catch (err: any) {
       if (generation !== playGeneration.current) return;
-      if (isAuto && err?.name === 'NotAllowedError') return;
+      if (options.isAuto && err?.name === 'NotAllowedError') return;
       setError(`${err?.message || 'Không phát được audio.'} Có thể chọn File thay thế ở tab Transcript.`);
     }
+  }
+
+  async function playActiveBlank() {
+    if (!unit) return;
+    const blankTiming = getBlankWordTiming(unit, activeBlankRef.current);
+    if (!blankTiming) {
+      await play();
+      return;
+    }
+    await play({
+      range: {
+        start: Math.max(0, blankTiming.start - .08),
+        end: Math.min(record.duration, blankTiming.end + .10),
+      },
+      loopable: false,
+    });
   }
 
   function toggleAutoPlay() {
@@ -273,7 +292,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     lastSentenceKeyRef.current = sentenceKey;
     if (!changed || !autoPlayRef.current || !unit) return;
     clearTimeout(autoPlayTimer.current);
-    autoPlayTimer.current = setTimeout(() => { void play(true); }, 60);
+    autoPlayTimer.current = setTimeout(() => { void play({ isAuto: true }); }, 60);
     return () => { clearTimeout(autoPlayTimer.current); };
   }, [sentenceKey]);
   useEffect(() => {
@@ -419,7 +438,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
         <p><strong>{revealed || allChecked ? 'Đáp án: ' : `Đáp án ô ${activeBlank + 1}: `}</strong>{revealed || allChecked ? unit.text : blankWords[activeBlank]}</p>
       </div>}
       {finished && <p role="status">Đã tới câu cuối. Dùng Câu trước để ôn lại hoặc Đổi blank để luyện bộ chỗ trống khác.</p>}
-      <p className="at-meta">Space/Tab: ô tiếp · Backspace ở ô trống: ô trước. F2 hoặc Ctrl/⌘ + Space: nghe lại cả câu · Esc: dừng · Alt + ←/→: đổi câu · Ctrl/⌘ + Enter: câu tiếp. Bỏ qua viết hoa, dấu câu; giữ dấu tiếng Việt.</p>
+      <p className="at-meta">Space/Tab: ô tiếp · Backspace ở ô trống: ô trước. F2: nghe lại cả câu · Ctrl/⌘ + Space: nghe lại từ ở ô trống · Esc: dừng · Alt + ←/→: đổi câu · Ctrl/⌘ + Enter: câu tiếp. Bỏ qua viết hoa, dấu câu; giữ dấu tiếng Việt.</p>
       </> : <div className="at-empty at-skip-empty">
         <p>Không có câu nào khớp bộ từ/cụm đang chọn trong audio này (đã bỏ qua {skippedPlainCount} câu thường).</p>
         <button type="button" onClick={toggleSkipPlain}>Tắt &ldquo;Bỏ qua câu thường&rdquo;</button>

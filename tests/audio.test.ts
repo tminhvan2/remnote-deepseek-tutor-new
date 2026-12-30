@@ -5,8 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DictationPractice } from '../src/components/DictationPractice';
 import {
   ASR_SAMPLE_RATE, audioChunkRanges, buildAsrUrl, buildDictationExercises, buildDictationUnits, encodeMonoWav, getAudioUrls,
-  normalizeDictation, parseAsrResponse, parseTimestampJson, scoreDictation, transcriptStorageKey, transcriptSyncedKey,
-  formatDictationTime, TRANSCRIPT_REQUEST_KEY,
+  getBlankWordTiming, normalizeDictation, parseAsrResponse, parseTimestampJson, scoreDictation, transcriptStorageKey,
+  transcriptSyncedKey, formatDictationTime, TRANSCRIPT_REQUEST_KEY,
   type TranscriptRecord,
 } from '../src/lib/transcript';
 import { requestAsr, transcribeAudio } from '../src/lib/audioTranscription';
@@ -633,6 +633,14 @@ test('one exercise per sentence: gaps never shorten playback to the hidden word'
   const sentences = buildDictationExercises(record, 'sentence');
   assert.equal(sentences.length, 2);
   assert.deepEqual([sentences[0].blanks[0].start, sentences[0].blanks[0].end, sentences[0].start, sentences[0].end], [0, 3, .1, 1.5]);
+  // Ctrl/Cmd+Space resolves exact per-word timing for the active blank without shortening sentence bounds.
+  assert.deepEqual(getBlankWordTiming(sentences[0], 0), { text: 'Please', start: .1, end: .5 });
+  assert.deepEqual(getBlankWordTiming(sentences[0], 1), { text: 'open', start: .6, end: 1 });
+  assert.deepEqual(getBlankWordTiming(sentences[0], 2), { text: 'it.', start: 1.1, end: 1.5 });
+  const gapWord = getBlankWordTiming(gaps[0], 0);
+  assert.ok(gapWord);
+  assert.equal(gapWord.text, gaps[0].context[gaps[0].blanks[0].start]);
+  assert.equal(getBlankWordTiming(buildDictationExercises(fixture(), 'cloze')[0], 0), undefined);
 });
 
 test('study vocabulary contains exactly 2000 distinct headwords/phrases with inflection aliases', () => {
@@ -778,6 +786,7 @@ test('practice renders accessible controls without showing answers before checki
   assert.ok(html.includes('110 giây'));
   assert.ok(html.includes('Tự phát audio trong câu'));
   assert.ok(html.includes('Bỏ qua câu thường'));
+  assert.ok(html.includes('F2: nghe lại cả câu · Ctrl/⌘ + Space: nghe lại từ ở ô trống'));
   assert.ok(html.includes('class="at-autoplay-btn" aria-pressed="true" title="Tự động phát audio'));
   assert.ok(html.includes('class="at-autoplay-btn" aria-pressed="true" title="Bỏ qua câu thường'));
   assert.ok(html.includes('957 / 2.000 mục'));
