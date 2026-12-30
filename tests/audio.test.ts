@@ -91,7 +91,7 @@ test('Deepgram uploads binary WAV with Token authentication and parses word/utte
 
 test('Deepgram rejects missing, invalid, unordered or out-of-recording word timing', () => {
   for (const words of [undefined, [], [{ word: 'X', start: NaN, end: 1 }], [{ word: 'X', start: -1, end: .5 }],
-    [{ word: 'X', start: .1, end: 2 }], [{ word: 'X', start: .1, end: .8 }, { word: 'Y', start: .4, end: .9 }]]) {
+    [{ word: 'X', start: .1, end: 2 }], [{ word: 'X', start: .6, end: .8 }, { word: 'Y', start: .2, end: .5 }]]) {
     const response = deepgramResponse();
     response.results.channels[0].alternatives[0].words = words as any;
     assert.throws(() => parseAsrResponse(response), /Deepgram/);
@@ -114,6 +114,9 @@ test('Deepgram parser normalizes real Nova-3 quirks (zero-width spelled letters,
             { word: 'm', punctuated_word: 'M', start: 10.0, end: 10.12 },
             { word: 'oh', punctuated_word: 'Oh', start: 20.0, end: 20.45 },
             { word: 'yes', punctuated_word: 'yes', start: 20.33, end: 20.70 },
+            // Real Nova-3 ~14s acoustic-window boundary overlap (e.g. 0.785s tail padding on "three" before "abuthnot")
+            { word: 'three', punctuated_word: 'three', start: 41.805, end: 43.565 },
+            { word: 'abuthnot', punctuated_word: 'Abuthnot', start: 42.78, end: 43.74 },
             { word: 'acting', punctuated_word: 'acting', start: 109.98, end: 110.22 },
           ],
         }],
@@ -127,8 +130,10 @@ test('Deepgram parser normalizes real Nova-3 quirks (zero-width spelled letters,
     },
   };
   const parsed = parseAsrResponse(response);
-  assert.equal(parsed.words.length, 6);
+  assert.equal(parsed.words.length, 8);
   assert.equal(parsed.words[0].text, 'c');
+  assert.deepEqual([parsed.words[5].start, parsed.words[5].end], [41.805, 42.78]);
+  assert.deepEqual([parsed.words[6].start, parsed.words[6].end], [42.78, 43.74]);
   assert.equal(parsed.segments.length, 3);
   for (let i = 0; i < parsed.words.length; i++) {
     assert.ok(parsed.words[i].start < parsed.words[i].end);
@@ -147,7 +152,7 @@ test('Deepgram parser normalizes real Nova-3 quirks (zero-width spelled letters,
     words: parsed.words, segments: parsed.segments, provider: 'deepgram',
   };
   const roundtripped = parseSavedTranscript(serializeTranscript(record));
-  assert.equal(roundtripped.words?.length, 6);
+  assert.equal(roundtripped.words?.length, 8);
   assert.equal(roundtripped.segments?.length, 3);
 });
 

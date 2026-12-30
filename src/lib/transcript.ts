@@ -116,7 +116,7 @@ export interface AsrResult {
 function normalizeAsrTimedItems(
   items: unknown,
   duration: number,
-  options: { word: boolean; maxOverlap: number }
+  options: { word: boolean }
 ): TimedText[] {
   const invalid = (reason: string) =>
     new Error(`Deepgram trả về transcript hoặc timestamp không hợp lệ (${reason}).`);
@@ -149,14 +149,8 @@ function normalizeAsrTimedItems(
     const clampedRawStart = Math.max(0, Math.min(rawStart, duration));
     const clampedRawEnd = Math.max(clampedRawStart, Math.min(rawEnd, duration));
 
-    if (result.length > 0) {
-      const prev = result[result.length - 1];
-      if (options.word && clampedRawStart < previousRawStart - 0.05) {
-        throw invalid('thứ tự thời gian bị đảo ngược');
-      }
-      if (options.word && clampedRawStart < prev.end - options.maxOverlap) {
-        throw invalid('timestamp các từ chồng lấn quá lớn');
-      }
+    if (result.length > 0 && options.word && clampedRawStart < previousRawStart - 0.05) {
+      throw invalid('thứ tự thời gian bị đảo ngược');
     }
     previousRawStart = Math.max(previousRawStart, clampedRawStart);
 
@@ -167,7 +161,8 @@ function normalizeAsrTimedItems(
       const prev = result[result.length - 1];
       if (start < prev.end) {
         if (start > prev.start + minSpan) {
-          // Remove small Nova-3 overlap by trimming the previous tail to this item's start.
+          // Deepgram Nova-3 internal ~14s acoustic windows can pad a trailing word's end past the next word's start.
+          // Trimming the previous tail to this item's start preserves accurate chronological timing with zero overlap.
           prev.end = start;
         } else {
           start = prev.end;
@@ -220,12 +215,12 @@ export function parseAsrResponse(value: unknown): AsrResult {
       !Number.isFinite(duration) || duration < 0 || !Array.isArray(alternative.words)) {
     throw invalid('thiếu cấu trúc kết quả');
   }
-  const words = normalizeAsrTimedItems(alternative.words, duration, { word: true, maxOverlap: 0.25 });
+  const words = normalizeAsrTimedItems(alternative.words, duration, { word: true });
   const rawUtterances = data.results.utterances ?? [];
   const sortedUtterances = Array.isArray(rawUtterances)
     ? [...rawUtterances].sort((a, b) => (Number(a?.start) || 0) - (Number(b?.start) || 0))
     : rawUtterances;
-  const segments = normalizeAsrTimedItems(sortedUtterances, duration, { word: false, maxOverlap: Infinity });
+  const segments = normalizeAsrTimedItems(sortedUtterances, duration, { word: false });
   const transcript = alternative.transcript.trim();
   // Silence is valid. A nonempty spoken transcript without word alignment must not look fully aligned.
   if (/[\p{L}\p{N}]/u.test(transcript) && !words.length) throw invalid('có lời nói nhưng thiếu timestamp từng từ');
