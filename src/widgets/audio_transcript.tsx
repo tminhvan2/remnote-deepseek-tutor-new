@@ -5,8 +5,9 @@ import '../index.css';
 import { DictationPractice } from '../components/DictationPractice';
 import { checkAudioAbort, transcribeAudio } from '../lib/audioTranscription';
 import { copyTextReliably } from '../lib/clipboard';
-import { loadTranscriptionSettings, STORAGE_KEYS } from '../lib/settings';
-import { saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY, type AudioResolutionDiagnostics } from '../lib/transcriptRem';
+import { getAudioIconUrl, loadTranscriptionSettings, STORAGE_KEYS } from '../lib/settings';
+import { loadSyncedTranscript, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY, type AudioResolutionDiagnostics } from '../lib/transcriptRem';
+import { serializeTranscript } from '../lib/transcriptPortable';
 import {
   TRANSCRIPT_CONSUMED_KEY, TRANSCRIPT_LAST_KEY, TRANSCRIPT_REQUEST_KEY,
   formatAudioTime, transcriptStorageKey, type TranscriptRecord, type TranscriptRequest, type TranscriptSource,
@@ -21,6 +22,7 @@ export function AudioTranscriptWidget() {
   const [tab, setTab] = useState<'transcript' | 'practice'>('transcript');
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadingRecord, setLoadingRecord] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -35,10 +37,22 @@ export function AudioTranscriptWidget() {
   const mounted = useRef(true);
   const handled = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
+  const scrollRoot = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const element = scrollRoot.current;
+    if (!element) return;
+    const resize = () => element.style.setProperty('--at-viewport-height', `${Math.max(100, window.innerHeight - element.getBoundingClientRect().top)}px`);
+    resize();
+    window.addEventListener('resize', resize);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : undefined;
+    if (element.parentElement) observer?.observe(element.parentElement);
+    return () => { window.removeEventListener('resize', resize); observer?.disconnect(); };
+  }, []);
 
   const checkpoint = useCallback(async (next: TranscriptRecord) => {
     await plugin.storage.setLocal(transcriptStorageKey(next.sourceRemId), next);
-    if (mounted.current) setRecord({ ...next, chunks: [...next.chunks] });
+    if (mounted.current && sourceRef.current?.sourceRemId === next.sourceRemId) setRecord({ ...next, chunks: [...next.chunks] });
   }, [plugin]);
 
   const insert = useCallback(async (next: TranscriptRecord) => {
@@ -48,7 +62,7 @@ export function AudioTranscriptWidget() {
     try {
       await saveTranscriptToRem(plugin, next);
       await checkpoint(next);
-      if (mounted.current) setStatus('Đã chèn transcript vào Rem bên dưới.');
+      if (mounted.current) setStatus('Đã lưu transcript sạch và code block dictation vào Rem. Trình duyệt khác có thể mở lại sau khi đồng bộ.');
     } finally {
       savingRef.current = false;
       if (mounted.current) setSaving(false);
@@ -56,7 +70,7 @@ export function AudioTranscriptWidget() {
   }, [plugin, checkpoint]);
 
   const run = useCallback(async (target: TranscriptSource, previous: TranscriptRecord | null, selectedFile?: File) => {
-    if (busyRef.current || savingRef.current) return;
+    if (busyRef.current || savingRef.current || loadingRecord) return;
     busyRef.current = true;
     const abort = new AbortController();
     controller.current = abort;
@@ -81,7 +95,7 @@ export function AudioTranscriptWidget() {
       if (controller.current === abort) controller.current = null;
       if (mounted.current) setBusy(false);
     }
-  }, [plugin, checkpoint, insert]);
+  }, [plugin, checkpoint, insert, loadingRecord]);
 
   useEffect(() => {
     mounted.current = true;
@@ -116,20 +130,23 @@ export function AudioTranscriptWidget() {
       setSource(request); setFile(null); setRecord(null); setError(''); setStatus('');
       if (fileInput.current) fileInput.current.value = '';
       setTab(request.action === 'practice' ? 'practice' : 'transcript');
-      const cached = await plugin.storage.getLocal<TranscriptRecord>(transcriptStorageKey(request.sourceRemId));
+      setLoadingRecord(true); setStatus('Đang tìm transcript đã đồng bộ…');
+      const [cached, synced] = await Promise.all([
+        plugin.storage.getLocal<TranscriptRecord>(transcriptStorageKey(request.sourceRemId)),
+        loadSyncedTranscript(plugin, request),
+      ]);
       if (!mounted.current || handled.current !== request.requestId) return;
-      const valid = cached?.audioUrl === request.audioUrl ? { ...cached, targetRemId: request.targetRemId } : null;
+      const local = cached?.audioUrl === request.audioUrl ? { ...cached, targetRemId: request.targetRemId } : null;
+      const valid = synced && (!local?.complete || synced.updatedAt >= local.updatedAt) ? synced : local;
       setRecord(valid);
-      if (request.action === 'practice') {
-        if (!valid?.complete) setStatus('Chạy /deepseek-transcript trước để tạo bản chép lời cho audio này.');
-      } else if (valid?.complete) {
-        setStatus('Đã mở transcript có sẵn; không gọi lại API.');
-        if (valid.text.trim()) await insert(valid);
-      } else {
-        await run(request, valid);
-      }
-    })().catch((err: any) => { if (mounted.current) setError(err?.message || 'Không mở được transcript.'); });
-  }, [request, plugin, run, insert]);
+      if (valid?.complete) {
+        await checkpoint(valid);
+        if (!mounted.current || handled.current !== request.requestId) return;
+        setStatus(synced === valid ? 'Đã mở dữ liệu từ code block trong Rem; không gọi API.' : 'Đã mở transcript trên thiết bị; không gọi API.');
+      } else setStatus('Chưa có transcript hoàn chỉnh. Mở tab Transcript và bấm Nhận diện audio để gọi Deepgram, hoặc đợi dữ liệu từ thiết bị khác đồng bộ.');
+    })().catch((err: any) => { if (mounted.current) { setStatus(''); setError(err?.message || 'Không mở được transcript.'); } })
+      .finally(() => { if (mounted.current && handled.current === request.requestId) setLoadingRecord(false); });
+  }, [request, plugin, checkpoint]);
 
   useEffect(() => {
     if (!file) { setFileUrl(''); return; }
@@ -139,12 +156,15 @@ export function AudioTranscriptWidget() {
 
   function download() {
     if (!record) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }));
+    let json: string;
+    try { json = serializeTranscript(record); }
+    catch (error: any) { setError(error?.message || 'Không xuất được dữ liệu dictation.'); return; }
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'audio-transcript.json'; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const disabled = busy || saving;
+  const disabled = busy || saving || loadingRecord;
   async function saveKey(remove = false) {
     if (savingKey || disabled) return;
     setSavingKey(true); setError('');
@@ -157,8 +177,8 @@ export function AudioTranscriptWidget() {
     } catch { if (mounted.current) setError('Không lưu được Deepgram key.'); }
     finally { if (mounted.current) setSavingKey(false); }
   }
-  return <main className="at-root">
-    <header className="at-header"><span className="at-brand">DeepSeek Tutor</span><h1>Audio &amp; Dictation</h1></header>
+  return <main ref={scrollRoot} className="at-root" tabIndex={-1}>
+    <header className="at-header"><img className="at-logo" src={getAudioIconUrl()} alt="" /><div><span className="at-brand">DeepSeek Tutor</span><h1>Audio &amp; Dictation</h1></div></header>
     <details className="at-import"><summary>Deepgram API Key</summary>
       <p className="at-meta">Nhận diện và timestamp dùng Deepgram Nova-3. {keySource === 'local' ? 'Đang dùng key trên thiết bị.' : keySource === 'settings' ? 'Đang dùng key trong Settings.' : 'Chưa có Deepgram key.'} Chọn ngôn ngữ audio trong Settings → Deepgram Audio Language (mặc định English).</p>
       <label className="at-field" htmlFor="at-deepgram-key">Deepgram key riêng cho thiết bị này</label>
@@ -189,13 +209,14 @@ export function AudioTranscriptWidget() {
       {tab === 'transcript' ? <section aria-label="Bản chép lời">
         <div className="at-row">
           <button className="at-primary" disabled={disabled} onClick={() => void run(source, record?.complete ? null : record, file || undefined)}>
-            {disabled ? saving ? 'Đang chèn…' : 'Đang nhận diện…' : record?.complete ? 'Nhận diện lại (gọi API)' : record?.chunks.length ? 'Tiếp tục nhận diện' : 'Nhận diện audio'}
+            {disabled ? loadingRecord ? 'Đang đọc dữ liệu…' : saving ? 'Đang lưu…' : 'Đang nhận diện…' : record?.complete ? 'Nhận diện lại (gọi API)' : record?.chunks.length ? 'Tiếp tục nhận diện' : 'Nhận diện audio'}
           </button>
-          {record?.complete && !!record.text.trim() && <button disabled={disabled || record.saveComplete} onClick={() => {
+          {record?.complete && !!record.text.trim() && <button disabled={disabled || (record.saveComplete && record.saveFormat === 2)} onClick={() => {
             setError(''); void insert(record).catch((err: any) => setError(err?.message || 'Không chèn được transcript.'));
-          }}>{record.saveComplete ? 'Đã chèn vào Rem' : 'Chèn vào Rem'}</button>}
+          }}>{record.saveComplete && record.saveFormat === 2 ? 'Đã lưu vào Rem' : 'Lưu transcript + dữ liệu'}</button>}
         </div>
         <p className="at-meta">Nhận diện gửi audio tới Deepgram bằng Deepgram key của bạn và lưu timestamp từng từ. Mở tab hoặc luyện dictation không gọi API.</p>
+        <p className="at-meta">Trong Rem: một bản transcript không timestamp để đọc, và một code block JSON để mở lại bài luyện trên trình duyệt khác. Đặt con trỏ trong code block rồi chạy /deepseek-dictation.</p>
         <details className="at-import"><summary>File thay thế khi không đọc được audio</summary>
           <p className="at-meta">Chọn đúng bản audio trong Rem. File chỉ dùng trên thiết bị này; nhận diện bằng file thay thế sẽ bắt đầu lại từ đầu.</p>
           <label className="at-field" htmlFor="at-audio-file">File audio thay thế</label>
@@ -209,14 +230,14 @@ export function AudioTranscriptWidget() {
         {record && <>
           <div className="at-row"><button disabled={!record.text} onClick={() => void copyTextReliably(record.text).then(ok => {
             if (!ok) setError('Không sao chép được. Hãy chọn văn bản rồi sao chép thủ công.'); else setStatus('Đã sao chép transcript.');
-          }).catch(() => setError('Không sao chép được transcript.'))}>Sao chép</button><button onClick={download}>Xuất JSON</button></div>
+          }).catch(() => setError('Không sao chép được transcript.'))}>Sao chép</button><button disabled={!record.complete || !record.text.trim()} onClick={download}>Xuất JSON</button></div>
           <div className="at-transcript">{(record.segments?.length ? record.segments : record.chunks).map((chunk, index) => <article key={index}>
             <span className="at-meta">{formatAudioTime(chunk.start)}–{formatAudioTime(chunk.end)} · {record.segments?.length ? 'mốc lời nói' : 'mốc đoạn xử lý'}</span>
             <p>{chunk.text || '(Không nhận diện được lời nói trong đoạn này.)'}</p>
           </article>)}</div>
         </>}
       </section> : record?.complete ? <DictationPractice key={record.sourceRemId} record={record} audioUrl={fileUrl || record.audioUrl}
-        onAlignmentChange={async alignment => { await checkpoint({ ...record, ...alignment, updatedAt: Date.now() }); setStatus('Đã lưu timestamp cho audio này trên thiết bị.'); }} />
+        onAlignmentChange={async alignment => { const next = { ...record, ...alignment, saveComplete: false, updatedAt: Date.now() }; await checkpoint(next); await insert(next); }} />
         : <p className="at-empty">Chưa có bản chép lời hoàn chỉnh. Mở tab Transcript để nhận diện audio.</p>}
     </>}
   </main>;

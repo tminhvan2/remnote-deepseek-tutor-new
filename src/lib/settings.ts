@@ -314,3 +314,6 @@ export function getPluginIconUrl(plugin: RNPlugin): string {
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="4" y="4" width="56" height="56" rx="16" fill="#4F46E5"/><path d="M32 15l3.6 10.4L46 29l-10.4 3.6L32 43l-3.6-10.4L18 29l10.4-3.6L32 15z" fill="#FFFFFF"/></svg>'
   );
 }
+
+export const AUDIO_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none"><path d="M5 18v-3a11 11 0 0 1 22 0v3M5 17H3v9h6v-9H5zm22 0h2v9h-6v-9h4zM13 14v9m3-13v16m3-12v9" stroke="#247442" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+export const getAudioIconUrl = () => 'data:image/svg+xml;utf8,' + encodeURIComponent(AUDIO_ICON_SVG);

@@ -1,10 +1,16 @@
 import type { PluginRem, RNPlugin } from '@remnote/plugin-sdk';
 import {
   TRANSCRIPT_LAST_KEY, TRANSCRIPT_REQUEST_KEY, TRANSCRIPT_WIDGET, getAudioUrls,
-  formatAudioTime, transcriptStorageKey, type TranscriptRecord, type TranscriptRequest, type TranscriptSource,
+  transcriptStorageKey, transcriptSyncedKey, type TranscriptRecord, type TranscriptRequest, type TranscriptSource,
 } from './transcript';
+import { parseSavedTranscript, serializeTranscript, TRANSCRIPT_FORMAT } from './transcriptPortable';
 
 export const TRANSCRIPT_RESOLUTION_KEY = 'deepseek_transcript_resolution_v1';
+
+function sameAudioFile(left: string, right: string): boolean {
+  try { const a = new URL(left); const b = new URL(right); return a.origin === b.origin && a.pathname === b.pathname; }
+  catch { return left === right; }
+}
 
 export interface AudioResolutionDiagnostics {
   error: string;
@@ -225,7 +231,19 @@ export async function resolveTranscriptSource(plugin: RNPlugin, diagnostics: Aud
 export async function openTranscriptCommand(plugin: RNPlugin, action: TranscriptRequest['action']): Promise<void> {
   const diagnostics: AudioResolutionDiagnostics = { error: '', inspected: [] };
   try {
-    const source = await resolveTranscriptSource(plugin, diagnostics);
+    const selection = await plugin.editor?.getSelection().catch(() => undefined);
+    const focused = selection?.type === 'Text' ? await plugin.rem.findOne(selection.remId) : await plugin.focus.getFocusedRem();
+    const parent = await focused?.getParentRem();
+    const embedded = focused ? await findTranscriptInRems([focused, parent?.text?.join('') === 'Transcript' ? parent : undefined], undefined, 1) : null;
+    let source: TranscriptSource;
+    if (embedded) {
+      const audio = await plugin.rem.findOne(embedded.sourceRemId);
+      const urls = audio ? await readRemAudioUrls(audio) : [];
+      const audioUrl = urls.find(url => sameAudioFile(url, embedded.audioUrl));
+      if (!audioUrl) throw new Error('Code block đã có transcript nhưng không tìm thấy đúng audio gốc. Hãy mở Rem audio hoặc khôi phục file gốc.');
+      source = { sourceRemId: embedded.sourceRemId, targetRemId: embedded.targetRemId, audioUrl };
+      await plugin.storage.setLocal(transcriptStorageKey(source.sourceRemId), { ...embedded, ...source });
+    } else source = await resolveTranscriptSource(plugin, diagnostics);
     await plugin.storage.setSession(TRANSCRIPT_RESOLUTION_KEY, null);
     const request: TranscriptRequest = {
       ...source, action, requestId: Date.now() * 1000 + Math.floor(Math.random() * 1000), createdAt: Date.now(),
@@ -241,6 +259,55 @@ export async function openTranscriptCommand(plugin: RNPlugin, action: Transcript
   }
 }
 
+/** Only inspect nearby Rems; never evaluate stored code or search the whole knowledge base. */
+async function findTranscriptInRems(roots: Array<PluginRem | undefined>, sourceRemId?: string, depth = 2): Promise<TranscriptRecord | null> {
+  const queue = roots.filter((rem): rem is PluginRem => !!rem).map(rem => ({ rem, depth: 0 }));
+  const seen = new Set<string>();
+  let latest: TranscriptRecord | null = null;
+  while (queue.length && seen.size < 300) {
+    const item = queue.shift()!;
+    if (seen.has(item.rem._id)) continue;
+    seen.add(item.rem._id);
+    const text = (item.rem.text || []).filter((part): part is string => typeof part === 'string').join('');
+    if (text.includes(`"format": "${TRANSCRIPT_FORMAT}"`) || text.includes(`"format":"${TRANSCRIPT_FORMAT}"`)) {
+      let raw: any;
+      try { raw = JSON.parse(text); } catch { if (!sourceRemId) throw new Error('Code block dictation bị lỗi JSON. Hãy khôi phục dữ liệu đã lưu.'); }
+      if (raw && (!sourceRemId || raw.sourceRemId === sourceRemId)) {
+        const parsed = parseSavedTranscript(text);
+        const header = await item.rem.getParentRem();
+        const siblings = await header?.getChildrenRem() || [];
+        const restored = { ...parsed, savedRemId: header?._id, savedDataRemId: item.rem._id,
+          savedTextRemId: siblings.find(rem => rem.text?.join('') === parsed.text)?._id, saveFormat: 2 as const, saveComplete: true };
+        if (!latest || restored.updatedAt > latest.updatedAt) latest = restored;
+      }
+    }
+    if (item.depth < depth) {
+      const children = await item.rem.getChildrenRem();
+      queue.push(...children.slice(0, 150).map(rem => ({ rem, depth: item.depth + 1 })));
+    }
+  }
+  return latest;
+}
+
+export async function loadSyncedTranscript(plugin: RNPlugin, source: TranscriptSource): Promise<TranscriptRecord | null> {
+  const dataRemId = await plugin.storage.getSynced<string>(transcriptSyncedKey(source.sourceRemId));
+  if (dataRemId) {
+    const dataRem = await plugin.rem.findOne(dataRemId);
+    if (dataRem) {
+      const record = await findTranscriptInRems([dataRem], source.sourceRemId, 0);
+      if (!record) throw new Error('Code block dictation đã thay đổi. Hãy khôi phục JSON đã lưu hoặc chọn Nhận diện lại.');
+      if (!sameAudioFile(record.audioUrl, source.audioUrl)) throw new Error('Audio đã thay đổi so với dữ liệu dictation. Chọn Nhận diện lại để tạo timestamp cho file mới.');
+      return { ...record, ...source };
+    }
+    throw new Error('Chưa tải được code block dictation đã lưu. Đợi RemNote đồng bộ rồi chạy lại lệnh; không cần gọi API.');
+  }
+  const [target, audio] = await Promise.all([plugin.rem.findOne(source.targetRemId), plugin.rem.findOne(source.sourceRemId)]);
+  const roots = [target, audio, await target?.getParentRem(), await audio?.getParentRem()];
+  const record = await findTranscriptInRems(roots, source.sourceRemId);
+  if (record && !sameAudioFile(record.audioUrl, source.audioUrl)) throw new Error('Audio đã thay đổi so với code block dictation đã lưu.');
+  return record ? { ...record, ...source } : null;
+}
+
 /** Insert below the original command Rem; never overwrite notes typed while ASR was running. */
 export async function saveTranscriptToRem(plugin: RNPlugin, record: TranscriptRecord): Promise<string> {
   if (!record.complete || !record.text.trim()) throw new Error('Chưa có transcript hoàn chỉnh để chèn.');
@@ -249,7 +316,7 @@ export async function saveTranscriptToRem(plugin: RNPlugin, record: TranscriptRe
     throw new Error('Audio gốc đã bị xóa hoặc thay đổi. Transcript vẫn ở sidebar; có thể sao chép nội dung.');
   }
   const existingHeader = record.savedRemId ? await plugin.rem.findOne(record.savedRemId) : undefined;
-  if (record.saveComplete && existingHeader) return existingHeader._id;
+  if (record.saveComplete && record.saveFormat === 2 && existingHeader) return existingHeader._id;
   const anchor = await plugin.rem.findOne(record.targetRemId);
   if (!anchor) throw new Error('Rem gọi lệnh đã bị xóa. Transcript vẫn ở sidebar; có thể sao chép nội dung.');
   const parent = await anchor.getParentRem();
@@ -263,6 +330,8 @@ export async function saveTranscriptToRem(plugin: RNPlugin, record: TranscriptRe
       if (parent && index >= 0) await header.setParent(parent._id, index + 1);
       else await header.setParent(anchor._id);
       record.savedRemId = header._id;
+      record.savedTextRemId = undefined;
+      record.savedDataRemId = undefined;
       record.savedChunkCount = 0;
       record.saveComplete = false;
     } catch (error) {
@@ -271,24 +340,26 @@ export async function saveTranscriptToRem(plugin: RNPlugin, record: TranscriptRe
     }
   }
   await plugin.storage.setLocal(transcriptStorageKey(record.sourceRemId), record);
-  for (let i = record.savedChunkCount || 0; i < record.chunks.length; i++) {
-    const chunk = record.chunks[i];
-    if (!chunk.text.trim()) {
-      record.savedChunkCount = i + 1;
-      continue;
-    }
-    const child = await plugin.rem.createRem();
+  const upsert = async (existingId: string | undefined, text: string, position: number, code: boolean) => {
+    const existing = existingId ? await plugin.rem.findOne(existingId) : undefined;
+    const child = existing || await plugin.rem.createRem();
     if (!child) throw new Error('Không tạo được Rem chứa transcript.');
     try {
-      await child.setText([`[${formatAudioTime(chunk.start)}] ${chunk.text}`]);
-      await child.setParent(header._id, i);
+      await child.setText([text]);
+      await child.setIsCode(code);
+      if (!existing) await child.setParent(header._id, position);
     } catch (error) {
-      await child.remove().catch(() => undefined);
+      if (!existing) await child.remove().catch(() => undefined);
       throw error;
     }
-    record.savedChunkCount = i + 1;
-    await plugin.storage.setLocal(transcriptStorageKey(record.sourceRemId), record);
-  }
+    return child._id;
+  };
+  record.savedTextRemId = await upsert(record.savedTextRemId, record.text, 0, false);
+  await plugin.storage.setLocal(transcriptStorageKey(record.sourceRemId), record);
+  record.savedDataRemId = await upsert(record.savedDataRemId, serializeTranscript(record), 1, true);
+  await plugin.storage.setLocal(transcriptStorageKey(record.sourceRemId), record);
+  await plugin.storage.setSynced(transcriptSyncedKey(record.sourceRemId), record.savedDataRemId);
+  record.saveFormat = 2;
   record.saveComplete = true;
   await plugin.storage.setLocal(transcriptStorageKey(record.sourceRemId), record);
   await header.expand(undefined, false).catch(() => undefined);

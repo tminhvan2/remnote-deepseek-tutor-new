@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  buildDictationUnits, formatAudioTime, parseTimestampJson, scoreDictation,
-  type DictationMode, type TranscriptRecord,
+  buildDictationExercises, formatDictationTime, normalizeDictation, parseTimestampJson, scoreDictation,
+  type TranscriptRecord,
 } from '../lib/transcript';
 
 export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
@@ -9,10 +9,11 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   audioUrl: string;
   onAlignmentChange: (alignment: ReturnType<typeof parseTimestampJson>) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<DictationMode>('sentence');
-  const [phraseWords, setPhraseWords] = useState(5);
+  const [type, setType] = useState<'cloze' | 'sentence'>('cloze');
+  const [gapSize, setGapSize] = useState(1);
   const [index, setIndex] = useState(0);
-  const [answer, setAnswer] = useState('');
+  const [answers, setAnswers] = useState<string[]>([]);
+  const [elapsed, setElapsed] = useState(0);
   const [checked, setChecked] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -22,7 +23,8 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const [json, setJson] = useState('');
   const [importing, setImporting] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const inputs = useRef<Array<HTMLInputElement | null>>([]);
+  const section = useRef<HTMLElement>(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout>>();
   const replayTimer = useRef<ReturnType<typeof setTimeout>>();
   const endRef = useRef<number | undefined>();
@@ -32,9 +34,24 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   loopRef.current = loop;
   speedRef.current = speed;
   const playGeneration = useRef(0);
-  const units = useMemo(() => buildDictationUnits(record, mode, phraseWords), [record, mode, phraseWords]);
+  const units = useMemo(() => buildDictationExercises(record, type, gapSize), [record, type, gapSize]);
   const unit = units[Math.min(index, units.length - 1)];
-  const result = checked && unit ? scoreDictation(answer, unit.text) : null;
+  const result = checked && unit ? scoreDictation(answers.join(' '), unit.text) : null;
+  const blankWords = unit?.context.slice(unit.blankStart, unit.blankEnd) || [];
+  const clipDuration = Math.max(0, (unit?.end ?? record.duration) - (unit?.start || 0));
+  const ratio = Math.min(1, elapsed / Math.max(.01, clipDuration));
+
+  function focusInput(index = 0, preventScroll = false) { inputs.current[index]?.focus({ preventScroll }); }
+  function move(step: number) { setIndex(i => Math.max(0, Math.min(units.length - 1, i + step))); }
+  function shortcuts(e: React.KeyboardEvent) {
+    if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
+    const command = e.ctrlKey || e.metaKey;
+    if (e.key === 'F2' || (command && (e.code === 'Space' || e.key === ' '))) { e.preventDefault(); void play(); }
+    else if (e.key === 'Escape') { e.preventDefault(); pause(); }
+    else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); move(1); }
+    else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); move(-1); }
+    else if (command && e.key === 'Enter') { e.preventDefault(); move(1); }
+  }
 
   function pause() {
     playGeneration.current++;
@@ -98,18 +115,20 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
       if (generation !== playGeneration.current) return;
       setPlaying(true);
       scheduleStop();
-      input.current?.focus();
+      focusInput();
     } catch (err: any) {
       if (generation === playGeneration.current) setError(`${err?.message || 'Không phát được audio.'} Có thể chọn File thay thế ở tab Transcript.`);
     }
   }
 
   useEffect(() => {
-    pause(); setIndex(0); setAnswer(''); setChecked(false); setRevealed(false);
-  }, [record, mode, phraseWords, audioUrl]);
+    setIndex(0);
+  }, [record, audioUrl]);
   useEffect(() => {
-    pause(); setAnswer(''); setChecked(false); setRevealed(false); setError('');
-  }, [index]);
+    pause(); setAnswers(Array.from({ length: blankWords.length }, () => '')); setElapsed(0);
+    setChecked(false); setRevealed(false); setError('');
+    focusInput(0, true);
+  }, [unit, audioUrl]);
   useEffect(() => {
     if (audio.current) audio.current.playbackRate = speed;
   }, [speed]);
@@ -127,48 +146,64 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     finally { setImporting(false); }
   }
 
-  return <section aria-label="Luyện dictation" className="at-practice">
-    <div className="at-row">
-      <label className="at-field">Đơn vị luyện<select value={mode} onChange={e => setMode(e.target.value as DictationMode)}>
-        <option value="word">Từ</option><option value="phrase">Cụm từ</option><option value="sentence">Câu</option>
-      </select></label>
-      <label className="at-field">Tốc độ<select value={speed} onChange={e => setSpeed(Number(e.target.value))}>
-        {[.5, .75, 1, 1.25].map(value => <option key={value} value={value}>{value}×</option>)}
-      </select></label>
+  return <section ref={section} aria-label="Luyện dictation" className="at-practice" onKeyDown={shortcuts}>
+    <div className="at-exercise-types" aria-label="Kiểu bài luyện">
+      <button aria-pressed={type === 'cloze'} onClick={() => { setType('cloze'); setIndex(0); }}>Điền từ / cụm</button>
+      <button aria-pressed={type === 'sentence'} onClick={() => { setType('sentence'); setIndex(0); }}>Toàn bộ câu</button>
     </div>
-    {mode === 'phrase' && <label className="at-field">Số từ tối đa mỗi cụm<select value={phraseWords} onChange={e => setPhraseWords(Number(e.target.value))}>
-      {[3, 5, 8, 10].map(value => <option key={value} value={value}>{value} từ</option>)}
+    {type === 'cloze' && <label className="at-field at-gap-size">Độ dài chỗ trống<select aria-label="Độ dài chỗ trống" value={gapSize} onChange={e => { setGapSize(Number(e.target.value)); setIndex(0); }}>
+      {[1, 3, 5, 8].map(value => <option key={value} value={value}>{value === 1 ? 'Một từ' : `Cụm tối đa ${value} từ`}</option>)}
     </select></label>}
     {!record.words?.length && <p className="at-notice">{record.segments?.length
       ? 'Có mốc theo đoạn. Bài theo từ/cụm/câu sẽ phát đoạn chứa đáp án; cần mốc từng từ để cắt sát hơn.'
       : 'Transcript này chưa có mốc từng từ/câu. Bài luyện phát đoạn gốc chứa đáp án (tối đa 110 giây). Nhận diện lại bằng Deepgram hoặc nhập timestamp bên dưới để nghe đúng từ hoặc cụm.'}</p>}
-    {!!record.words?.length && <p className="at-meta">Đã có timestamp từng từ · {record.words.length} từ. Bài luyện dùng mốc của từ đầu và từ cuối trong mỗi cụm/câu.</p>}
-    {unit ? <>
-      <div className="at-row at-between"><h2>Bài {Math.min(index + 1, units.length)} / {units.length}</h2>
-        <span className="at-meta">{formatAudioTime(unit.start || 0)}–{formatAudioTime(unit.end || record.duration)}</span></div>
-      <div className="at-row">
-        <button className="at-primary" onClick={() => { if (playing) pause(); else void play(); }}>{playing ? 'Dừng' : unit.timing === 'word' ? 'Nghe đoạn luyện' : 'Nghe đoạn chứa đáp án'}</button>
-        <label className="at-check"><input type="checkbox" checked={loop} onChange={e => { setLoop(e.target.checked); if (!e.target.checked) clearTimeout(replayTimer.current); }} />Lặp lại</label>
+    {unit ? <div className="at-player-card">
+      <div className="at-player-bar">
+        <button className="at-play" aria-label={playing ? 'Dừng audio' : 'Phát audio'} title="Ctrl/⌘ + Space: nghe lại" onClick={() => { if (playing) pause(); else void play(); }}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">{playing ? <path d="M7 5h4v14H7zm6 0h4v14h-4z" /> : <path d="m8 4 12 8-12 8z" />}</svg>
+        </button>
+        <button className="at-round" aria-label="Nghe lại" onClick={() => void play()}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7" /></svg></button>
+        <div className="at-play-progress" role="progressbar" aria-label="Tiến độ đoạn nghe" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)}><span style={{ width: `${ratio * 100}%` }} /></div>
+        <span className="at-meta at-play-time">{formatDictationTime(elapsed)}/{formatDictationTime(clipDuration)}</span>
+        <label className="at-speed"><span className="at-sr-only">Tốc độ</span><select aria-label="Tốc độ" value={speed} onChange={e => setSpeed(Number(e.target.value))}>{[.5, .75, 1, 1.25].map(value => <option key={value} value={value}>{value}×</option>)}</select></label>
+        <button className="at-round" aria-label="Lặp lại audio" aria-pressed={loop} onClick={() => { setLoop(!loop); if (loop) clearTimeout(replayTimer.current); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3" /></svg></button>
       </div>
+      <div className="at-exercise-nav"><button className="at-round" aria-label="Bài trước" disabled={index <= 0} onClick={() => move(-1)}>‹</button>
+        <h2>Bài {Math.min(index + 1, units.length)} / {units.length}</h2>
+        <button className="at-round" aria-label="Bài tiếp" disabled={index >= units.length - 1} onClick={() => move(1)}>›</button></div>
       <audio ref={audio} src={audioUrl} preload="none" onEnded={finishClip} onTimeUpdate={() => {
+        if (audio.current) setElapsed(Math.max(0, Math.min(clipDuration, audio.current.currentTime - (unit.start || 0))));
         if (endRef.current !== undefined && audio.current && audio.current.currentTime >= endRef.current) finishClip();
       }} onError={() => { pause(); setError('Không mở được audio. Chọn File thay thế ở tab Transcript.'); }} />
-      <form onSubmit={e => { e.preventDefault(); setChecked(true); }}>
-        <label className="at-field" htmlFor="at-answer">Gõ nội dung bạn nghe được</label>
-        <textarea id="at-answer" ref={input} value={answer} onChange={e => { setAnswer(e.target.value); setChecked(false); }}
-          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} rows={3} maxLength={5000}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); setChecked(true); } }} />
-        <div className="at-row"><button type="submit" disabled={!answer.trim()}>Kiểm tra</button>
+      <form onSubmit={e => { e.preventDefault(); setChecked(true); }} aria-label="Gõ nội dung bạn nghe được">
+        <div className="at-word-line">{unit.context.map((word, position) => {
+          if (position < unit.blankStart || position >= unit.blankEnd) return <span className="at-context-word" key={position}>{word}</span>;
+          const blank = position - unit.blankStart;
+          const correct = checked ? normalizeDictation(answers[blank] || '') === normalizeDictation(word) : undefined;
+          return <input key={position} id={blank === 0 ? 'at-answer' : undefined} ref={element => { inputs.current[blank] = element; }}
+            className={`at-word-input${correct === true ? ' is-correct' : correct === false ? ' is-wrong' : ''}`}
+            aria-label={`Từ cần điền ${blank + 1}`} aria-invalid={correct === false} value={answers[blank] || ''}
+            style={{ width: `${Math.max(3, Math.min(16, Math.max(word.length, (answers[blank] || '').length) + 1))}ch` }}
+            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} maxLength={100}
+            onChange={e => { const text = e.target.value; setAnswers(previous => { const next = [...previous]; next[blank] = text; return next; }); setChecked(false); }}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault(); focusInput(Math.min(blankWords.length - 1, blank + 1));
+              } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setChecked(true);
+              } else if (e.key === 'Backspace' && !(answers[blank] || '') && blank > 0) { e.preventDefault(); focusInput(blank - 1); }
+            }} />;
+        })}</div>
+        <div className="at-row at-between"><span className="at-meta">Space: sang từ · Enter: kiểm tra</span><button className="at-check-answer" type="submit" disabled={!answers.some(answer => answer.trim())}>Kiểm tra</button></div>
+        <div className="at-row">
           <button type="button" onClick={() => setRevealed(!revealed)}>{revealed ? 'Ẩn đáp án' : 'Xem đáp án'}</button></div>
       </form>
       {(result || revealed) && <div className="at-feedback" aria-live="polite">
         {result && <p>{result.correct ? 'Chính xác.' : `${result.accuracy}% · ${result.errors} lỗi thêm, thiếu hoặc sai từ.`}</p>}
         <p><strong>Đáp án: </strong>{unit.text}</p>
       </div>}
-      <p className="at-meta">Bỏ qua viết hoa và dấu câu; vẫn kiểm tra dấu tiếng Việt. Enter: kiểm tra · Shift+Enter: xuống dòng.</p>
-      <div className="at-row at-between"><button disabled={index <= 0} onClick={() => setIndex(i => i - 1)}>Bài trước</button>
-        <button disabled={index >= units.length - 1} onClick={() => setIndex(i => i + 1)}>Bài tiếp</button></div>
-    </> : <p>Không có lời nói để tạo bài luyện.</p>}
+      <p className="at-meta">F2 hoặc Ctrl/⌘ + Space: nghe lại · Esc: dừng · Alt + ←/→: đổi bài · Ctrl/⌘ + Enter: bài tiếp. Tab/Shift+Tab để chuyển ô. Bỏ qua viết hoa, dấu câu; giữ dấu tiếng Việt.</p>
+    </div> : <p>Không có lời nói để tạo bài luyện.</p>}
     <details className="at-import"><summary>Nhập timestamp thật (JSON)</summary>
       <p className="at-meta">Dùng đúng audio này. Thời gian tính bằng giây. Nhận words[] (word/start/end), segments[] (text/start/end), hoặc JSON WhisperX.</p>
       <label className="at-field" htmlFor="at-timestamps">Dữ liệu timestamp</label>

@@ -24,6 +24,7 @@ import {
 } from '../lib/nativeToolbarButton';
 import {
   getPluginIconUrl,
+  getAudioIconUrl,
   registerPluginSettings,
   SETTING_IDS,
   STORAGE_KEYS,
@@ -196,7 +197,7 @@ async function onActivate(plugin: ReactRNPlugin) {
   const iconUrl = getPluginIconUrl(plugin);
   await plugin.app.registerWidget(TRANSCRIPT_WIDGET, WidgetLocation.RightSidebar, {
     dimensions: { height: 'auto', width: '100%' },
-    widgetTabIcon: iconUrl,
+    widgetTabIcon: getAudioIconUrl(),
     widgetTabTitle: 'Audio & Dictation',
   });
   await plugin.app.registerCommand({

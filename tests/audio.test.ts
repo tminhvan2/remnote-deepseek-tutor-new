@@ -4,13 +4,15 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DictationPractice } from '../src/components/DictationPractice';
 import {
-  ASR_SAMPLE_RATE, audioChunkRanges, buildAsrUrl, buildDictationUnits, encodeMonoWav, getAudioUrls,
-  normalizeDictation, parseAsrResponse, parseTimestampJson, scoreDictation, transcriptStorageKey,
+  ASR_SAMPLE_RATE, audioChunkRanges, buildAsrUrl, buildDictationExercises, buildDictationUnits, encodeMonoWav, getAudioUrls,
+  normalizeDictation, parseAsrResponse, parseTimestampJson, scoreDictation, transcriptStorageKey, transcriptSyncedKey,
+  formatDictationTime,
   type TranscriptRecord,
 } from '../src/lib/transcript';
 import { requestAsr, transcribeAudio } from '../src/lib/audioTranscription';
 import { loadTranscriptionSettings, registerPluginSettings, SETTING_IDS, STORAGE_KEYS } from '../src/lib/settings';
-import { openTranscriptCommand, readRemAudioUrls, resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY } from '../src/lib/transcriptRem';
+import { loadSyncedTranscript, openTranscriptCommand, readRemAudioUrls, resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY } from '../src/lib/transcriptRem';
+import { parseSavedTranscript, serializeTranscript } from '../src/lib/transcriptPortable';
 
 const fixture = (): TranscriptRecord => ({
   version: 1, sourceRemId: 'audio', targetRemId: 'command', audioUrl: 'https://files.example/test.wav',
@@ -125,11 +127,13 @@ test('Deepgram settings use a separate key and ignore legacy DeepSeek ASR config
 function remFixture() {
   const rems = new Map<string, any>();
   const local = new Map<string, any>();
+  const synced = new Map<string, any>();
   let created = 0;
   const make = (id: string, text: any[] = [], parent?: string) => {
     const rem: any = {
       _id: id, text, parent, children: [] as string[],
       setText: async (text: any[]) => { rem.text = text; },
+      setIsCode: async (value: boolean) => { rem.code = value; },
       getParentRem: async () => rems.get(rem.parent),
       getChildrenRem: async () => rem.children.map((id: string) => rems.get(id)),
       getSources: async () => [],
@@ -152,9 +156,14 @@ function remFixture() {
   const plugin: any = {
     focus: { getFocusedRem: async () => rems.get('command'), getFocusedPortal: async () => undefined },
     rem: { findOne: async (id: string) => rems.get(id), createRem: async () => make(`new${++created}`) },
-    storage: { setLocal: async (key: string, value: any) => { local.set(key, structuredClone(value)); } },
+    storage: {
+      setLocal: async (key: string, value: any) => { local.set(key, structuredClone(value)); },
+      getLocal: async (key: string) => structuredClone(local.get(key)),
+      setSynced: async (key: string, value: any) => { synced.set(key, structuredClone(value)); },
+      getSynced: async (key: string) => structuredClone(synced.get(key)),
+    },
   };
-  return { plugin, rems, local, make };
+  return { plugin, rems, local, synced, make };
 }
 
 test('slash command resolves current or immediately previous audio, including portal order', async () => {
@@ -375,7 +384,11 @@ test('insertion preserves user notes, inserts immediately below command, and is 
   const id = await saveTranscriptToRem(plugin, record);
   assert.deepEqual(rems.get('parent').children, ['audio', 'command', id]);
   assert.deepEqual(rems.get('command').text, ['Notes typed while the API was running.']);
-  assert.equal(rems.get(rems.get(id).children[0]).text[0], `[00:00] ${record.text}`);
+  assert.equal(rems.get(rems.get(id).children[0]).text[0], record.text);
+  const codeRem = rems.get(record.savedDataRemId!);
+  assert.equal(codeRem.code, true);
+  assert.deepEqual(parseSavedTranscript(codeRem.text[0]).text, record.text);
+  assert.equal(record.saveFormat, 2);
   const count = rems.size;
   assert.equal(await saveTranscriptToRem(plugin, record), id);
   assert.equal(rems.size, count);
@@ -392,11 +405,125 @@ test('retry completes a partially written transcript without duplicating its hea
   plugin.rem.createRem = async () => { if (++calls === 3) return undefined; return create(); };
   await assert.rejects(saveTranscriptToRem(plugin, record), /Không tạo được Rem/);
   const partial = local.get(transcriptStorageKey('audio'));
-  assert.equal(partial.savedChunkCount, 1);
+  assert.ok(partial.savedTextRemId);
   plugin.rem.createRem = create;
   const id = await saveTranscriptToRem(plugin, partial);
   assert.equal(rems.get(id).children.length, 2);
   assert.equal(rems.get('parent').children.length, 3);
+});
+
+test('portable JSON roundtrips real alignment and excludes credentials, API configuration and checkpoints', () => {
+  const record = { ...fixture(), words: [{ text: 'Hello.', start: .1, end: .5 }],
+    apiKey: 'private-secret', transcriptionConfig: 'https://private-endpoint.example', savedRemId: 'local-header' };
+  const json = serializeTranscript(record);
+  assert.ok(!json.includes('private-'));
+  assert.ok(!json.includes('local-header'));
+  const restored = parseSavedTranscript(json);
+  assert.deepEqual(restored.words, record.words);
+  assert.equal(restored.text, record.text);
+  assert.equal(restored.complete, true);
+  assert.throws(() => parseSavedTranscript(json.replace('"version": 1', '"version": 999')), /không hợp lệ/);
+  assert.throws(() => parseSavedTranscript(json.replace('"start": 0.1', '"start": -1')), /Timestamp/);
+  assert.throws(() => parseSavedTranscript('alert("must never execute")'), /JSON/);
+});
+
+test('another browser restores synced code after its local cache is cleared, even when the header moves', async () => {
+  const { plugin, rems, local, make } = remFixture();
+  const record = fixture();
+  record.words = [{ text: 'Please', start: .1, end: .5 }];
+  const id = await saveTranscriptToRem(plugin, record);
+  make('other-document');
+  await rems.get(id).setParent('other-document');
+  local.clear();
+  const restored = await loadSyncedTranscript(plugin, fixture());
+  assert.deepEqual(restored?.words, record.words);
+  assert.equal(restored?.savedRemId, id);
+  assert.equal(restored?.savedTextRemId, record.savedTextRemId);
+  assert.deepEqual(buildDictationExercises(restored!, 'cloze')[0].start, .1);
+  const count = rems.size;
+  await saveTranscriptToRem(plugin, restored!);
+  assert.equal(rems.size, count);
+});
+
+test('nearby code works without an index; missing/corrupt indexed data and changed audio fail without an ASR call', async () => {
+  const { plugin, rems, local, synced } = remFixture();
+  const record = fixture();
+  await saveTranscriptToRem(plugin, record);
+  synced.clear(); local.clear();
+  assert.equal((await loadSyncedTranscript(plugin, fixture()))?.text, record.text);
+  synced.set(transcriptSyncedKey('audio'), record.savedDataRemId);
+  await assert.rejects(loadSyncedTranscript(plugin, { ...fixture(), audioUrl: 'https://files.example/replaced.wav' }), /Audio đã thay đổi/);
+  const code = rems.get(record.savedDataRemId!);
+  code.text = ['corrupted'];
+  await assert.rejects(loadSyncedTranscript(plugin, fixture()), /đã thay đổi/);
+  rems.delete(record.savedDataRemId!);
+  await assert.rejects(loadSyncedTranscript(plugin, fixture()), /đồng bộ/);
+});
+
+test('dictation command on the code block or readable transcript opens saved data without an API key', async () => {
+  const { plugin, rems, local } = remFixture();
+  const record = fixture();
+  await saveTranscriptToRem(plugin, record);
+  const session = new Map<string, any>();
+  plugin.storage.setSession = async (key: string, value: any) => { session.set(key, value); };
+  let opened = 0;
+  plugin.window = { openWidgetInRightSidebar: async () => { opened++; } };
+  plugin.app = { toast: async () => {} };
+  for (const id of [record.savedDataRemId, record.savedTextRemId, record.savedRemId]) {
+    local.clear();
+    plugin.focus.getFocusedRem = async () => rems.get(id!);
+    await openTranscriptCommand(plugin, 'practice');
+    assert.equal(local.get(transcriptStorageKey('audio'))?.text, record.text);
+    assert.equal(session.get(TRANSCRIPT_RESOLUTION_KEY), null);
+  }
+  assert.equal(opened, 3);
+});
+
+test('alignment edits update the existing code block and readable Rem without adding duplicates', async () => {
+  const { plugin, rems, local } = remFixture();
+  const record = fixture();
+  await saveTranscriptToRem(plugin, record);
+  local.clear();
+  const restored = (await loadSyncedTranscript(plugin, fixture()))!;
+  const count = rems.size;
+  restored.words = [{ text: 'Corrected.', start: .2, end: .8 }];
+  restored.saveComplete = false;
+  await saveTranscriptToRem(plugin, restored);
+  assert.equal(rems.size, count);
+  assert.deepEqual(parseSavedTranscript(rems.get(restored.savedDataRemId!).text[0]).words, restored.words);
+  assert.equal(formatDictationTime(.3), '00:00.3');
+  assert.equal(formatDictationTime(62.75), '01:02.7');
+});
+
+test('retry after a synced-pointer write failure keeps the already-created code block', async () => {
+  const { plugin, rems, local } = remFixture();
+  const setSynced = plugin.storage.setSynced;
+  plugin.storage.setSynced = async () => { throw new Error('sync unavailable'); };
+  await assert.rejects(saveTranscriptToRem(plugin, fixture()), /sync unavailable/);
+  const checkpoint = local.get(transcriptStorageKey('audio'));
+  assert.ok(checkpoint.savedDataRemId);
+  const count = rems.size;
+  plugin.storage.setSynced = setSynced;
+  await saveTranscriptToRem(plugin, checkpoint);
+  assert.equal(rems.size, count);
+});
+
+test('gap exercises keep visible sentence context and use word/phrase or full-sentence audio bounds', () => {
+  const record = fixture();
+  record.words = [
+    { text: 'Please', start: .1, end: .5 }, { text: 'open', start: .6, end: 1 },
+    { text: 'it.', start: 1.1, end: 1.5 }, { text: 'Thanks!', start: 2, end: 2.5 },
+  ];
+  const gaps = buildDictationExercises(record, 'cloze');
+  assert.equal(gaps.length, 4);
+  assert.deepEqual(gaps[1].context, ['Please', 'open', 'it.']);
+  assert.deepEqual([gaps[1].blankStart, gaps[1].blankEnd, gaps[1].start, gaps[1].end], [1, 2, .6, 1]);
+  const phrases = buildDictationExercises(record, 'cloze', 3);
+  assert.equal(phrases.length, 2);
+  assert.equal(phrases[0].text, 'Please open it.');
+  const sentences = buildDictationExercises(record, 'sentence');
+  assert.equal(sentences.length, 2);
+  assert.deepEqual([sentences[0].blankStart, sentences[0].blankEnd, sentences[0].start, sentences[0].end], [0, 3, .1, 1.5]);
 });
 
 test('failed ASR checkpoints can resume without paying again for completed chunks', async t => {

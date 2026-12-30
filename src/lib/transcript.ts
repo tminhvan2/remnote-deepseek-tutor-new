@@ -25,6 +25,9 @@ export interface TranscriptRecord extends TranscriptSource {
   complete: boolean;
   updatedAt: number;
   savedRemId?: string;
+  savedTextRemId?: string;
+  savedDataRemId?: string;
+  saveFormat?: 2;
   savedChunkCount?: number;
   saveComplete?: boolean;
 }
@@ -43,6 +46,7 @@ export const ASR_CHUNK_SECONDS = 110;
 export const ASR_SAMPLE_RATE = 16000;
 export const MAX_ASR_BYTES = 8 * 1024 * 1024;
 export const transcriptStorageKey = (remId: string) => `deepseek_transcript_v1_${remId}`;
+export const transcriptSyncedKey = (remId: string) => `dictation_data_rem_v1_${remId}`;
 
 export function getAudioUrls(...richTexts: unknown[]): string[] {
   const urls: string[] = [];
@@ -141,6 +145,43 @@ export interface DictationUnit {
   timing: 'word' | 'segment' | 'chunk';
 }
 
+export interface DictationExercise extends DictationUnit {
+  context: string[];
+  blankStart: number;
+  blankEnd: number;
+}
+
+/** Build gaps inside their actual sentence, or blank every word of the full sentence. */
+export function buildDictationExercises(record: TranscriptRecord, type: 'cloze' | 'sentence', gapSize = 1): DictationExercise[] {
+  if (!record.words?.length) {
+    return buildDictationUnits(record, 'sentence').map(unit => {
+      const context = dictationTokens(unit.text);
+      return { ...unit, context, blankStart: 0, blankEnd: context.length };
+    });
+  }
+  const exercises: DictationExercise[] = [];
+  const sentences = buildDictationUnits(record, 'sentence');
+  const size = Math.max(1, Math.min(8, Math.floor(gapSize) || 1));
+  let cursor = 0;
+  for (const sentence of sentences) {
+    const words: TimedText[] = [];
+    while (cursor < record.words.length && record.words[cursor].start < (sentence.end ?? record.duration)) {
+      const word = record.words[cursor++];
+      words.push(word);
+      if (Math.abs(word.end - (sentence.end ?? record.duration)) < .001) break;
+    }
+    if (!words.length) continue;
+    const context = words.map(word => word.text);
+    for (let start = 0; start < words.length; start += type === 'sentence' ? words.length : size) {
+      const end = type === 'sentence' ? words.length : Math.min(words.length, start + size);
+      const selected = words.slice(start, end);
+      exercises.push({ context, blankStart: start, blankEnd: end, text: selected.map(word => word.text).join(' '),
+        start: selected[0].start, end: selected[selected.length - 1].end, timing: 'word' });
+    }
+  }
+  return exercises;
+}
+
 /** Unicode letters/numbers, preserving accents and apostrophes inside words. */
 export function dictationTokens(text: string): string[] {
   return text.normalize('NFC').match(/[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu) || [];
@@ -231,4 +272,9 @@ export function formatAudioTime(seconds: number): string {
   const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
   const minutes = Math.floor(safe / 60);
   return `${String(minutes).padStart(2, '0')}:${String(Math.floor(safe % 60)).padStart(2, '0')}`;
+}
+
+export function formatDictationTime(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  return `${formatAudioTime(safe)}.${Math.floor((safe % 1) * 10 + 1e-6)}`;
 }
