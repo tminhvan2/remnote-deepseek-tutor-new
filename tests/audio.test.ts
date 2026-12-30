@@ -13,6 +13,8 @@ import { requestAsr, transcribeAudio } from '../src/lib/audioTranscription';
 import { loadTranscriptionSettings, registerPluginSettings, SETTING_IDS, STORAGE_KEYS } from '../src/lib/settings';
 import { loadSyncedTranscript, openTranscriptCommand, readRemAudioUrls, resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY } from '../src/lib/transcriptRem';
 import { parseSavedTranscript, serializeTranscript } from '../src/lib/transcriptPortable';
+import { selectVocabularyGaps, IELTS_STUDY_ENTRY_COUNT } from '../src/lib/ieltsVocabulary';
+import { IELTS_STUDY_PHRASES, IELTS_VOCABULARY_FAMILIES } from '../src/data/ieltsVocabulary';
 
 const fixture = (): TranscriptRecord => ({
   version: 1, sourceRemId: 'audio', targetRemId: 'command', audioUrl: 'https://files.example/test.wav',
@@ -508,22 +510,67 @@ test('retry after a synced-pointer write failure keeps the already-created code 
   assert.equal(rems.size, count);
 });
 
-test('gap exercises keep visible sentence context and use word/phrase or full-sentence audio bounds', () => {
+test('one exercise per sentence: gaps never shorten playback to the hidden word', () => {
   const record = fixture();
   record.words = [
     { text: 'Please', start: .1, end: .5 }, { text: 'open', start: .6, end: 1 },
     { text: 'it.', start: 1.1, end: 1.5 }, { text: 'Thanks!', start: 2, end: 2.5 },
   ];
   const gaps = buildDictationExercises(record, 'cloze');
-  assert.equal(gaps.length, 4);
-  assert.deepEqual(gaps[1].context, ['Please', 'open', 'it.']);
-  assert.deepEqual([gaps[1].blankStart, gaps[1].blankEnd, gaps[1].start, gaps[1].end], [1, 2, .6, 1]);
+  assert.equal(gaps.length, 2);
+  assert.deepEqual(gaps[0].context, ['Please', 'open', 'it.']);
+  assert.deepEqual([gaps[0].start, gaps[0].end], [.1, 1.5]);
+  assert.equal(gaps[0].blanks.length, 1);
   const phrases = buildDictationExercises(record, 'cloze', 3);
   assert.equal(phrases.length, 2);
-  assert.equal(phrases[0].text, 'Please open it.');
+  assert.deepEqual([phrases[0].start, phrases[0].end], [.1, 1.5]);
   const sentences = buildDictationExercises(record, 'sentence');
   assert.equal(sentences.length, 2);
-  assert.deepEqual([sentences[0].blankStart, sentences[0].blankEnd, sentences[0].start, sentences[0].end], [0, 3, .1, 1.5]);
+  assert.deepEqual([sentences[0].blanks[0].start, sentences[0].blanks[0].end, sentences[0].start, sentences[0].end], [0, 3, .1, 1.5]);
+});
+
+test('study vocabulary contains exactly 2000 distinct headwords/phrases with inflection aliases', () => {
+  assert.equal(IELTS_STUDY_ENTRY_COUNT, 2000);
+  assert.equal(IELTS_VOCABULARY_FAMILIES.length, 1800);
+  assert.equal(IELTS_VOCABULARY_FAMILIES.filter(entry => entry[2] === 'academic').length, 957);
+  assert.equal(IELTS_STUDY_PHRASES.length, 200);
+  assert.equal(new Set([...IELTS_VOCABULARY_FAMILIES.map(entry => entry[0]), ...IELTS_STUDY_PHRASES]).size, 2000);
+  assert.ok(IELTS_VOCABULARY_FAMILIES.some(([, forms]) => forms.includes('absorbed')));
+  assert.ok(!IELTS_VOCABULARY_FAMILIES.some(([word]) => word === 'the'));
+});
+
+test('IELTS phrase matching uses inflections, skips isolated grammar words and selects disjoint gaps', () => {
+  const words = 'Researchers conducted research on climate change in the city.'.split(' ');
+  const gaps = selectVocabularyGaps(words, 3, 2, 42);
+  assert.deepEqual(gaps.map(gap => gap.term).sort(), ['climate change', 'conduct research']);
+  assert.ok(gaps.every(gap => gap.source === 'phrase'));
+  assert.ok(gaps[0].end <= gaps[1].start);
+  for (const gap of selectVocabularyGaps(words, 1, 3, 42)) {
+    assert.ok(!['in', 'the', 'on'].includes(words[gap.start]));
+    assert.equal(gap.end - gap.start, 1);
+  }
+});
+
+test('random gaps vary between seeds, remain stable during typing and fall back to content words', () => {
+  const words = ['abdominal', 'absorb', 'absorption', 'accelerate', 'acceleration', 'accessory', 'accumulate', 'accuracy'];
+  assert.deepEqual(selectVocabularyGaps(words, 1, 2, 99), selectVocabularyGaps(words, 1, 2, 99));
+  const variants = new Set(Array.from({ length: 30 }, (_, seed) => JSON.stringify(selectVocabularyGaps(words, 1, 2, seed * 987123))));
+  assert.ok(variants.size > 3);
+  const fallback = selectVocabularyGaps(['the', 'xylophonist', 'in', 'a', 'glockenspiel'], 1, 1, 2);
+  assert.equal(fallback.length, 1);
+  assert.equal(fallback[0].source, 'fallback');
+  assert.ok([1, 4].includes(fallback[0].start));
+});
+
+test('sentence playback includes an internal pause and long clauses up to their final punctuation', () => {
+  const record = fixture();
+  record.duration = 20;
+  record.words = Array.from({ length: 46 }, (_, index) => ({ text: index === 45 ? 'evidence.' : 'analysis',
+    start: index * .2 + (index >= 10 ? 2 : 0), end: index * .2 + .1 + (index >= 10 ? 2 : 0) }));
+  const exercises = buildDictationExercises(record, 'cloze', 1, { seed: 5 });
+  assert.equal(exercises.length, 1);
+  assert.equal(exercises[0].context.length, 46);
+  assert.deepEqual([exercises[0].start, exercises[0].end], [0, 11.1]);
 });
 
 test('failed ASR checkpoints can resume without paying again for completed chunks', async t => {

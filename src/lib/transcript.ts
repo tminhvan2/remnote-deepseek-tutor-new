@@ -1,3 +1,5 @@
+import { selectVocabularyGaps, type VocabularyGap } from './ieltsVocabulary';
+
 /** Times are seconds relative to the original audio, never inferred from text length. */
 export interface TimedText {
   start: number;
@@ -147,39 +149,21 @@ export interface DictationUnit {
 
 export interface DictationExercise extends DictationUnit {
   context: string[];
-  blankStart: number;
-  blankEnd: number;
+  blanks: VocabularyGap[];
+  sentenceText: string;
 }
 
-/** Build gaps inside their actual sentence, or blank every word of the full sentence. */
-export function buildDictationExercises(record: TranscriptRecord, type: 'cloze' | 'sentence', gapSize = 1): DictationExercise[] {
-  if (!record.words?.length) {
-    return buildDictationUnits(record, 'sentence').map(unit => {
-      const context = dictationTokens(unit.text);
-      return { ...unit, context, blankStart: 0, blankEnd: context.length };
-    });
-  }
-  const exercises: DictationExercise[] = [];
-  const sentences = buildDictationUnits(record, 'sentence');
-  const size = Math.max(1, Math.min(8, Math.floor(gapSize) || 1));
-  let cursor = 0;
-  for (const sentence of sentences) {
-    const words: TimedText[] = [];
-    while (cursor < record.words.length && record.words[cursor].start < (sentence.end ?? record.duration)) {
-      const word = record.words[cursor++];
-      words.push(word);
-      if (Math.abs(word.end - (sentence.end ?? record.duration)) < .001) break;
-    }
-    if (!words.length) continue;
-    const context = words.map(word => word.text);
-    for (let start = 0; start < words.length; start += type === 'sentence' ? words.length : size) {
-      const end = type === 'sentence' ? words.length : Math.min(words.length, start + size);
-      const selected = words.slice(start, end);
-      exercises.push({ context, blankStart: start, blankEnd: end, text: selected.map(word => word.text).join(' '),
-        start: selected[0].start, end: selected[selected.length - 1].end, timing: 'word' });
-    }
-  }
-  return exercises;
+/** One exercise per sentence. Playback always covers the sentence, regardless of its gaps. */
+export function buildDictationExercises(record: TranscriptRecord, type: 'cloze' | 'sentence', gapSize = 1,
+  options: { seed?: number; maxBlanks?: number } = {}): DictationExercise[] {
+  return buildDictationUnits(record, 'sentence').map((sentence, index) => {
+    const context = sentence.text.match(/\S+/gu) || [];
+    const blanks: VocabularyGap[] = type === 'sentence'
+      ? [{ start: 0, end: context.length, term: sentence.text, source: 'sentence' }]
+      : selectVocabularyGaps(context, gapSize, options.maxBlanks ?? 2, (options.seed ?? 1) + index * 2654435761);
+    return { ...sentence, context, blanks, sentenceText: sentence.text,
+      text: blanks.flatMap(blank => context.slice(blank.start, blank.end)).join(' ') };
+  }).filter(exercise => exercise.blanks.length > 0);
 }
 
 /** Unicode letters/numbers, preserving accents and apostrophes inside words. */
@@ -210,6 +194,7 @@ export function scoreDictation(answer: string, expected: string): { correct: boo
 export function buildDictationUnits(record: TranscriptRecord, mode: DictationMode, phraseWords = 5): DictationUnit[] {
   const units: DictationUnit[] = [];
   if (record.words?.length) {
+    const hasSentencePunctuation = record.words.some(word => /[.!?。！？]["'”’)]*$/u.test(word.text));
     let group: TimedText[] = [];
     const flush = () => {
       if (!group.length) return;
@@ -221,7 +206,7 @@ export function buildDictationUnits(record: TranscriptRecord, mode: DictationMod
       group.push(word);
       const gap = words[index + 1] ? words[index + 1].start - word.end : 0;
       if (mode === 'word' || (mode === 'phrase' && (group.length >= size || /[,;:.!?。！？]$/u.test(word.text) || gap >= .6)) ||
-          (mode === 'sentence' && (/[.!?。！？]["'”’)]*$/u.test(word.text) || gap >= 1 || group.length >= 40))) flush();
+          (mode === 'sentence' && (/[.!?。！？]["'”’)]*$/u.test(word.text) || (!hasSentencePunctuation && gap >= 1.5) || group.length >= 100))) flush();
     });
     flush();
     return units;

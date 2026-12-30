@@ -1,0 +1,24 @@
+IELTS Study 2000 — adapted vocabulary data
+
+Sources: New General Service List 1.2 and New Academic Word List 1.2,
+by Charles Browne, Brent Culligan and Joseph Phillips.
+
+https://www.newgeneralservicelist.com/new-general-service-list
+https://www.newgeneralservicelist.com/new-academic-word-list
+
+The adapted vocabulary data is licensed under Creative Commons
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0):
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Changes: retain 957 NAWL headwords; select 843 NGSL content headwords;
+add 200 locally curated study collocations; retain recognition aliases;
+convert to machine-readable JSON and TypeScript. Inflection/spelling
+aliases do not count as additional vocabulary entries.
+
+Attribution, the license URL and original CSV download URLs/checksums
+are also included in ielts-study-2000.json. Preserve these notices and
+distribute adapted vocabulary data under CC BY-SA 4.0.
+No definitions or dictionary example sentences were reproduced.
+This is a study selection, not an official IELTS vocabulary list.
+
+The vocabulary data license is separate from the application code license.
