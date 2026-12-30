@@ -141,7 +141,8 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     </select></label>}
     {!record.words?.length && <p className="at-notice">{record.segments?.length
       ? 'Có mốc theo đoạn. Bài theo từ/cụm/câu sẽ phát đoạn chứa đáp án; cần mốc từng từ để cắt sát hơn.'
-      : 'DeepSeek chưa trả mốc từng từ/câu. Bản này phát đoạn gốc chứa đáp án (tối đa 110 giây). Nhập timestamp bên dưới để nghe đúng từ hoặc cụm.'}</p>}
+      : 'Transcript này chưa có mốc từng từ/câu. Bài luyện phát đoạn gốc chứa đáp án (tối đa 110 giây). Nhận diện lại bằng Deepgram hoặc nhập timestamp bên dưới để nghe đúng từ hoặc cụm.'}</p>}
+    {!!record.words?.length && <p className="at-meta">Đã có timestamp từng từ · {record.words.length} từ. Bài luyện dùng mốc của từ đầu và từ cuối trong mỗi cụm/câu.</p>}
     {unit ? <>
       <div className="at-row at-between"><h2>Bài {Math.min(index + 1, units.length)} / {units.length}</h2>
         <span className="at-meta">{formatAudioTime(unit.start || 0)}–{formatAudioTime(unit.end || record.duration)}</span></div>

@@ -20,6 +20,7 @@ const counts = { fetch: 0, opens: 0 };
 const originalFetch = window.fetch;
 window.fetch = (...args) => { counts.fetch++; return originalFetch(...args); };
 const plugin = {
+  settings: { getSetting: async () => undefined },
   storage: {
     getLocal: async (key: string) => structuredClone(local.get(key)),
     setLocal: async (key: string, value: any) => { local.set(key, structuredClone(value)); },

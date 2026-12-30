@@ -1,6 +1,6 @@
 # Audio transcription and timestamped dictation
 
-Research checked 2026-12-29. The implementation uses the RemNote SDK already installed by this project; it adds no audio or alignment dependency.
+Deepgram API documentation checked 2026-12-30. The implementation uses the RemNote SDK already installed by this project; it adds no audio or alignment dependency.
 
 ## Commands and data flow
 
@@ -12,31 +12,32 @@ If resolution fails, the sidebar exposes **Chi tiết lỗi tìm audio** with Re
 
 The sidebar consumes explicit command requests once. Merely opening a sidebar, reopening a completed job, or starting dictation does not call ASR. Downloads do not receive the API key. The key is sent only to the configured Speech-to-Text endpoint, independently of the chat base URL. Errors do not expose raw upstream bodies.
 
-The browser decodes the source with Web Audio, averages channels, and resamples to 16 kHz. Each request contains a mono PCM16 WAV covering at most 110 seconds (about 3.36 MiB), under the API's documented 120-second and 8-MiB limits. Requests are sequential. Completed chunks are checkpointed locally and are reused when resuming the same source URL/duration. A manually selected replacement file starts a fresh job. Boundaries currently fall at fixed offsets; words straddling a boundary can be less accurate. Silence-aware chunk boundaries are a possible later improvement.
+The browser decodes the source with Web Audio, averages channels, and resamples to 16 kHz. Each request contains a binary mono PCM16 WAV covering at most 110 seconds (about 3.36 MiB). The 110-second / 8-MiB bounds are plugin limits to keep retries and memory manageable, not Deepgram API limits. Requests are sequential. Completed chunks and alignment are checkpointed locally and reused only for the same source Rem, URL, decoded duration, provider, endpoint and language. A manually selected replacement file starts a fresh job. Boundaries currently fall at fixed offsets; words straddling a boundary can be less accurate.
 
 The completed text is inserted into a new Transcript Rem below the original command Rem. Its child Rems show original audio offsets for each processing chunk. The source and target are checked again before insertion. Partial insertion keeps its header and completed-child count for retries. Nothing replaces existing user text.
 
 RemNote references: [Command / quickCode](https://plugins.remnote.com/api/interfaces/Command), [FocusNamespace](https://plugins.remnote.com/api/classes/FocusNamespace), [Rem tree and insertion methods](https://plugins.remnote.com/api/classes/Rem), [RichTextAudioInterface](https://plugins.remnote.com/api/modules#richtextaudiointerface).
 
-## What timestamps are actually available?
+## Deepgram API and key configuration
+
+Create a key in the [Deepgram console](https://console.deepgram.com). Enter it in **Audio & Dictation → Deepgram API Key** to store it only on this device, or use **Settings → Plugins → DeepSeek Explain & Tutor → Deepgram API Key**. A nonempty device key takes precedence; deleting it falls back to the Settings key. DeepSeek chat keys are never read for audio requests. Legacy `deepseek-transcription-base-url` is ignored so a new Deepgram key is not sent to the old ASR host.
+
+**Deepgram Base URL** defaults to `https://api.deepgram.com`. Only change it to a trusted Deepgram-compatible proxy; it receives your key and recording. The endpoint builder accepts a root, `/v1`, or `/v1/listen`, and rejects credentials, query strings and fragments in the base URL.
+
+The plugin calls `POST /v1/listen?model=nova-3&language=en&punctuate=true&utterances=true`, using `Authorization: Token <key>` and `Content-Type: audio/wav`. **Deepgram Audio Language** can be `en` (default), `vi`, or `multi`. This setting is independent of the Tutor's explanation language. Punctuation is requested for sentence grouping; smart formatting is left off to keep exercise answers closer to spoken words.
+
+References: [binary audio upload and authentication](https://developers.deepgram.com/docs/pre-recorded-audio), [API response and word times](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded), [utterance timing](https://developers.deepgram.com/docs/utterances), [Nova-3 languages](https://developers.deepgram.com/docs/models-languages-overview).
+
+## Available timestamps
 
 | Source | Available timing | Use in dictation |
 | --- | --- | --- |
-| DeepSeek `/v1/tools/asr` | Response has `text`, `duration_ms`, `request_id`; no documented word or sentence timing | Transcript; replay the actual containing processing chunk |
+| Deepgram Nova-3 | `results.channels[0].alternatives[0].words[]` with `start`, `end`, `word` and optional `punctuated_word`; `results.utterances[]` with transcript/start/end | Automatic word replay, or group word bounds into phrases/sentences |
+| Cached legacy transcript | Processing chunk offsets; optionally imported alignment | Preserved without an automatic paid call; explicitly recognize again for Deepgram timing |
 | Imported `segments[]` | Actual start/end for a phrase or utterance | Replay its segment for exercises inside it |
 | Imported `words[]` / WhisperX nested words | Actual start/end per token | Replay a word, or group words into phrases/sentences |
 
-The [DeepSeek ASR guide](https://api-docs.deepseek.com/guides/asr/) documents Vietnamese recognition, auto language detection, accepted file encodings, limits, and response fields. `duration_ms` is the duration of the uploaded file, not an alignment map. Dividing a duration evenly among words would give misleading playback, so the plugin never does that.
-
-## Alignment approach for an automatic next step
-
-The preferred architecture is **ASR → review transcript → forced alignment against the same audio → import/cache words**. This separates recognition quality from timing. Word bounds then compose into larger exercise ranges without another chat request.
-
-[WhisperX](https://github.com/m-bain/whisperX) uses wav2vec2-based alignment. Its current [language mapping](https://github.com/m-bain/whisperX/blob/main/whisperx/alignment.py) includes English and Vietnamese. It can run outside RemNote on CPU/GPU; it is not bundled into this browser plugin. Some words (numbers, symbols, vocabulary outside the alignment model) may lack usable timings. Review or correct those outputs before import; the strict importer rejects missing/invalid word times rather than pretending they are aligned. Accuracy still needs testing on the user's English/Vietnamese recordings.
-
-For an automatic integration, use a separately configured alignment backend receiving audio plus reviewed transcript and returning `words[]`. It needs explicit connection settings, audio/source identity, job status/cancel, and measured timing quality. This change does not upload audio to an additional service or install model weights.
-
-OpenAI's [file transcription guide](https://developers.openai.com/api/docs/guides/speech-to-text) also documents word/segment timestamps with legacy `whisper-1` and `verbose_json`. The currently published guide marks those legacy models for shutdown on 2027-02-26. It is therefore not a good new dependency for this feature without checking a supported replacement's timing contract.
+Deepgram word and utterance times are relative to each uploaded chunk. Before checkpointing, the plugin validates finite, ordered ranges, then adds the chunk's original start offset. Aggregate `record.words` and `record.segments`, plus each chunk's alignment, use full-recording seconds. Resume rebuilds these aggregates from accepted completed chunks, avoiding duplicate timing. Nonempty transcripts missing usable word timing fail clearly; silent chunks with an empty transcript and word list are valid. No timings are inferred from text length. JSON exports include the normalized timing but never the API key.
 
 ## Supported import shape
 
@@ -59,7 +60,7 @@ WhisperX `segments[].words[]` is also accepted. The importer rejects non-numeric
 
 ## Exercise behavior
 
-- **Word:** one imported timestamp token (for Vietnamese, commonly a space-delimited syllable rather than a linguistic word).
+- **Word:** one Deepgram or imported timestamp token (for Vietnamese, commonly a space-delimited syllable rather than a linguistic word).
 - **Phrase:** group up to the selected 3/5/8/10 tokens; end earlier at punctuation or a pause of at least 0.6 seconds.
 - **Sentence:** group until sentence-ending punctuation, a pause of at least one second, or a 40-token safety cap.
 - Without word timing, split textual exercises but replay their containing segment/chunk. The UI states that coarser playback explicitly.
@@ -68,10 +69,10 @@ WhisperX `segments[].words[]` is also accepted. The importer rejects non-numeric
 
 ## Verification and remaining integration check
 
-Automated tests cover audio source resolution, WAV bytes and limits, multipart authentication, checkpoint/resume, preservation of notes, idempotent insertion and partial-save retry, timestamp validation, exercise ranges, accent-aware scoring, and hidden answers. They use mocked ASR and RemNote objects; no user key or paid transcription is needed.
+Automated tests cover audio source resolution, WAV bytes and plugin limits, binary Deepgram upload and Token authentication, separate key settings, response validation, silence, checkpoint/resume with absolute word/utterance offsets, restart on language/provider/file changes, preservation of notes, idempotent insertion and partial-save retry, exercise ranges, accent-aware scoring, and hidden answers. They use mocked Deepgram and RemNote objects; no user key or paid transcription is needed.
 
 An offline Chrome fixture also verified hidden/revealed answers, checking and navigation, real media-clock stopping at word boundaries at 1× and 0.5×, loop cancellation, alignment import, and reopening a cached command without a fetch. Layout inspection at 1440/768/390 pixels passed with no findings. The fixture uses silent audio and test-only text; it does not test recognition quality. `npm run preview:audio` builds that fixture under `.taste-skill/transcript/preview/` for local inspection.
 
-Live integration still needs a real recording in RemNote to verify its media URL/CORS, native vs. sandbox codec availability, ASR access on the configured account, and recognition/timing quality. The file replacement UI handles inaccessible media URLs. Input is capped at 100 MiB before decode; decoded audio memory is an additional browser limit. No server is introduced.
+Live Deepgram integration still needs a real recording in RemNote and a configured Deepgram key to verify its media URL/CORS, native vs. sandbox codec availability, account access, and recognition/timing quality. API timestamps are model estimates; recording quality affects clip accuracy. The file replacement UI handles inaccessible media URLs. Input is capped at 100 MiB before decode; decoded audio memory is an additional browser limit. No server is introduced.
 
 UI follows the design-taste-frontend app guidance: Achromatic ledger, seed `1557379870`; RemNote retains the outer shell, font, and theme. The audio time range is the signature element; the screen's question is “What did I hear, and can I type it?”. No sample transcript is shipped as user data.

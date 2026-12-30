@@ -9,6 +9,7 @@ import {
   type TranscriptRecord,
 } from '../src/lib/transcript';
 import { requestAsr, transcribeAudio } from '../src/lib/audioTranscription';
+import { loadTranscriptionSettings, registerPluginSettings, SETTING_IDS, STORAGE_KEYS } from '../src/lib/settings';
 import { openTranscriptCommand, readRemAudioUrls, resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY } from '../src/lib/transcriptRem';
 
 const fixture = (): TranscriptRecord => ({
@@ -17,12 +18,20 @@ const fixture = (): TranscriptRecord => ({
   chunks: [{ start: 0, end: 8, text: 'Please open the window. Thank you!' }], complete: true, updatedAt: 1,
 });
 
+function deepgramResponse(text = 'Test.', duration = 1) {
+  const words = text ? [{ word: text.toLowerCase().replace(/[.!]/g, ''), punctuated_word: text, start: .1, end: .5 }] : [];
+  return { metadata: { duration }, results: {
+    channels: [{ alternatives: [{ transcript: text, words }] }],
+    utterances: text ? [{ transcript: text, start: .1, end: .5 }] : [],
+  } };
+}
+
 test('finds embedded audio on front/back, ignores plain text links, and does not duplicate urls', () => {
   assert.deepEqual(getAudioUrls(['https://a.wav', { i: 'i', url: 'image.png' }, { i: 'a', url: 'https://a.wav' }],
     [{ i: 'a', url: 'https://a.wav' }, { i: 'a', url: 'https://b.wav' }]), ['https://a.wav', 'https://b.wav']);
 });
 
-test('long recordings have contiguous chunks within DeepSeek limits and valid PCM16 WAV', () => {
+test('long recordings have contiguous bounded chunks and valid PCM16 WAV', () => {
   const ranges = audioChunkRanges(241.125);
   assert.deepEqual(ranges, [{ start: 0, end: 110 }, { start: 110, end: 220 }, { start: 220, end: 241.125 }]);
   for (const range of ranges) {
@@ -40,31 +49,77 @@ test('long recordings have contiguous chunks within DeepSeek limits and valid PC
   assert.throws(() => audioChunkRanges(NaN));
 });
 
-test('ASR endpoint is separate from chat; normalizes /v1 and rejects credentials/query strings', () => {
-  for (const base of ['https://api.deepseek.com', 'https://api.deepseek.com/v1/', 'https://api.deepseek.com/v1/tools/asr']) {
-    assert.equal(buildAsrUrl(base), 'https://api.deepseek.com/v1/tools/asr');
+test('Deepgram endpoint requests Nova-3 word timing and utterances independently of chat', () => {
+  for (const base of ['https://api.deepgram.com', 'https://api.deepgram.com/v1/', 'https://api.deepgram.com/v1/listen']) {
+    const url = new URL(buildAsrUrl(base));
+    assert.equal(url.origin + url.pathname, 'https://api.deepgram.com/v1/listen');
+    assert.deepEqual(Object.fromEntries(url.searchParams), { model: 'nova-3', language: 'en', punctuate: 'true', utterances: 'true' });
   }
+  assert.equal(new URL(buildAsrUrl(undefined, 'vi')).searchParams.get('language'), 'vi');
+  assert.equal(new URL(buildAsrUrl(undefined, 'multi')).searchParams.get('language'), 'multi');
   assert.throws(() => buildAsrUrl('https://key:secret@api.example.com'));
   assert.throws(() => buildAsrUrl('https://api.example.com?key=secret'));
 });
 
-test('ASR uploads multipart WAV and authenticates only the transcription request', async () => {
+test('Deepgram uploads binary WAV with Token authentication and parses word/utterance times', async () => {
   const result = await requestAsr(encodeMonoWav(new Float32Array(160)), ' test-key ', buildAsrUrl(), new AbortController().signal,
     (async (url, init) => {
-      assert.equal(url, 'https://api.deepseek.com/v1/tools/asr');
-      assert.deepEqual(init?.headers, { Authorization: 'Bearer test-key' });
-      assert.ok(init?.body instanceof FormData);
-      assert.equal((init!.body as FormData).get('file') instanceof Blob, true);
-      return Response.json({ text: ' Test. ', duration_ms: 10, request_id: 'r1' });
+      assert.equal(new URL(String(url)).pathname, '/v1/listen');
+      assert.deepEqual(init?.headers, { Authorization: 'Token test-key', 'Content-Type': 'audio/wav' });
+      assert.ok(init?.body instanceof Blob);
+      assert.equal(new TextDecoder().decode((await (init!.body as Blob).arrayBuffer()).slice(0, 4)), 'RIFF');
+      return Response.json(deepgramResponse());
     }) as typeof fetch);
-  assert.deepEqual(result, { text: 'Test.', durationMs: 10 });
-  assert.deepEqual(parseAsrResponse({ text: '', duration_ms: 0 }), { text: '', durationMs: 0 });
+  assert.deepEqual(result, { text: 'Test.', durationMs: 1000,
+    words: [{ text: 'Test.', start: .1, end: .5 }], segments: [{ text: 'Test.', start: .1, end: .5 }] });
+  assert.deepEqual(parseAsrResponse(deepgramResponse('', 0)), { text: '', durationMs: 0, words: [], segments: [] });
   assert.throws(() => parseAsrResponse({ text: 'missing duration' }));
   await assert.rejects(requestAsr(new Uint8Array(), 'test-key', buildAsrUrl(), new AbortController().signal,
     (async () => new Response('echoed test-key', { status: 401 })) as typeof fetch), /401.*không hợp lệ/);
   const abort = new AbortController(); abort.abort();
   await assert.rejects(requestAsr(new Uint8Array(), 'key', buildAsrUrl(), abort.signal,
     (() => { throw new Error('must not fetch'); }) as typeof fetch), { name: 'AbortError' });
+  await assert.rejects(requestAsr(new Uint8Array(), '', buildAsrUrl(), new AbortController().signal), /Deepgram API Key/);
+});
+
+test('Deepgram rejects missing, invalid, unordered or out-of-recording word timing', () => {
+  for (const words of [undefined, [], [{ word: 'X', start: NaN, end: 1 }], [{ word: 'X', start: -1, end: .5 }],
+    [{ word: 'X', start: .1, end: 2 }], [{ word: 'X', start: .1, end: .8 }, { word: 'Y', start: .4, end: .9 }]]) {
+    const response = deepgramResponse();
+    response.results.channels[0].alternatives[0].words = words as any;
+    assert.throws(() => parseAsrResponse(response), /Deepgram/);
+  }
+  const unpunctuated = deepgramResponse();
+  delete (unpunctuated.results.channels[0].alternatives[0].words[0] as any).punctuated_word;
+  assert.equal(parseAsrResponse(unpunctuated).words[0].text, 'test');
+});
+
+test('Deepgram settings use a separate key and ignore legacy DeepSeek ASR configuration', async () => {
+  const values = new Map<string, unknown>([
+    [SETTING_IDS.API_KEY, 'chat-key'], ['deepseek-transcription-base-url', 'https://old-asr.example'],
+  ]);
+  const local = new Map<string, string>([[STORAGE_KEYS.LOCAL_API_KEY, 'local-chat-key']]);
+  const plugin: any = {
+    settings: { getSetting: async (id: string) => values.get(id) },
+    storage: { getLocal: async (id: string) => local.get(id) },
+  };
+  assert.deepEqual(await loadTranscriptionSettings(plugin), {
+    apiKey: '', apiKeySource: 'none', baseUrl: 'https://api.deepgram.com', language: 'en',
+  });
+  values.set(SETTING_IDS.TRANSCRIPTION_API_KEY, ' dg-settings ');
+  values.set(SETTING_IDS.TRANSCRIPTION_LANGUAGE, 'vi');
+  assert.equal((await loadTranscriptionSettings(plugin)).apiKey, 'dg-settings');
+  local.set(STORAGE_KEYS.LOCAL_TRANSCRIPTION_API_KEY, ' dg-local ');
+  assert.deepEqual(await loadTranscriptionSettings(plugin), {
+    apiKey: 'dg-local', apiKeySource: 'local', baseUrl: 'https://api.deepgram.com', language: 'vi',
+  });
+  const registered = new Map<string, any>();
+  for (const method of ['registerStringSetting', 'registerDropdownSetting', 'registerNumberSetting', 'registerBooleanSetting']) {
+    plugin.settings[method] = async (setting: any) => { registered.set(setting.id, setting); };
+  }
+  await registerPluginSettings(plugin);
+  assert.equal(registered.get(SETTING_IDS.TRANSCRIPTION_BASE_URL).defaultValue, 'https://api.deepgram.com');
+  assert.equal(registered.get(SETTING_IDS.TRANSCRIPTION_API_KEY).defaultValue, '');
 });
 
 function remFixture() {
@@ -356,7 +411,8 @@ test('failed ASR checkpoints can resume without paying again for completed chunk
     }
     calls++;
     if (calls === 2) return new Response('', { status: 503 });
-    return Response.json({ text: `Chunk ${calls}.`, duration_ms: 110000 });
+    const chunkDuration = (options.body.size - 44) / (ASR_SAMPLE_RATE * 2);
+    return Response.json(deepgramResponse(`Chunk ${calls}.`, chunkDuration));
   });
   const OldAudio = (globalThis as any).AudioContext;
   const OldOffline = (globalThis as any).OfflineAudioContext;
@@ -370,16 +426,28 @@ test('failed ASR checkpoints can resume without paying again for completed chunk
   let calls = 0;
   let checkpoint: TranscriptRecord | null = null;
   const options = {
-    source: fixture(), apiKey: 'test-key', baseUrl: 'https://api.deepseek.com', signal: new AbortController().signal,
+    source: fixture(), apiKey: 'test-key', baseUrl: 'https://api.deepgram.com', signal: new AbortController().signal,
     onProgress() {}, onCheckpoint: async (r: TranscriptRecord) => { checkpoint = structuredClone(r); },
   };
   await assert.rejects(transcribeAudio(options), /503/);
   assert.equal((checkpoint as TranscriptRecord | null)?.chunks.length, 1);
+  assert.deepEqual((checkpoint as TranscriptRecord | null)?.words, [{ text: 'Chunk 1.', start: .1, end: .5 }]);
   const record = await transcribeAudio({ ...options, previous: checkpoint });
   assert.equal(calls, 4); // 1 success + 1 failure + 2 remaining successes.
   assert.equal(record.complete, true);
   assert.deepEqual(record.chunks.map(c => c.start), [0, 110, 220]);
   assert.match(record.text, /^Chunk 1\./);
+  assert.equal(record.provider, 'deepgram');
+  assert.deepEqual(record.words?.map(w => [w.start, w.end]), [[.1, .5], [110.1, 110.5], [220.1, 220.5]]);
+  assert.deepEqual(record.segments?.map(s => s.start), [.1, 110.1, 220.1]);
+  assert.deepEqual(buildDictationUnits(record, 'word').map(u => u.start), [.1, 110.1, 220.1]);
+  const before = calls;
+  await transcribeAudio({ ...options, previous: record, language: 'vi' });
+  assert.equal(calls, before + 3, 'changing language starts a fresh job');
+  await transcribeAudio({ ...options, previous: { ...record, provider: undefined } });
+  assert.equal(calls, before + 6, 'legacy ASR chunks never mix with Deepgram');
+  await transcribeAudio({ ...options, previous: record, file: new Blob(['replacement']) });
+  assert.equal(calls, before + 9, 'replacement file does not reuse another recording alignment');
 });
 
 test('dictation retains accents, tolerates case/punctuation, and counts missing/extra words', () => {
@@ -390,7 +458,7 @@ test('dictation retains accents, tolerates case/punctuation, and counts missing/
   assert.equal(scoreDictation('open the big window', 'open the window').errors, 1);
 });
 
-test('DeepSeek text never invents word timings; aligned words support phrase and sentence ranges', () => {
+test('legacy transcript text never invents timings; aligned words support phrase and sentence ranges', () => {
   const record = fixture();
   const words = buildDictationUnits(record, 'word');
   assert.equal(words[0].text, 'Please');

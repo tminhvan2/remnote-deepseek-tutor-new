@@ -1,4 +1,5 @@
 import type { RNPlugin } from '@remnote/plugin-sdk';
+import { DEFAULT_TRANSCRIPTION_BASE_URL, type TranscriptionLanguage } from './transcript';
 import type {
   DeepSeekSettings,
   ExplanationLanguage,
@@ -18,13 +19,16 @@ export const SETTING_IDS = {
   TEMPERATURE: 'deepseek-temperature',
   SHOW_FLOATING_BUTTON: 'deepseek-show-floating-button',
   AUTO_EXPLAIN_POPUP: 'deepseek-auto-explain-popup',
-  TRANSCRIPTION_BASE_URL: 'deepseek-transcription-base-url',
+  TRANSCRIPTION_API_KEY: 'deepgram-api-key',
+  TRANSCRIPTION_BASE_URL: 'deepgram-transcription-base-url',
+  TRANSCRIPTION_LANGUAGE: 'deepgram-transcription-language',
 } as const;
 
 export const STORAGE_KEYS = {
   ACTIVE_REQUEST: 'deepseek_tutor_active_request',
   LAST_CONSUMED_REQUEST_ID: 'deepseek_tutor_last_consumed_request_id',
   LOCAL_API_KEY: 'deepseek_tutor_local_api_key',
+  LOCAL_TRANSCRIPTION_API_KEY: 'deepgram_local_api_key',
   HISTORY: 'deepseek_tutor_history_v1',
   FLOATING_SELECTION_CTX: 'deepseek_floating_selection_ctx',
   FLOATING_WIDGET_ID: 'deepseek_floating_widget_id',
@@ -43,10 +47,27 @@ export const DEFAULT_INBOX_NAME = 'DeepSeek Flashcards';
 
 export async function registerPluginSettings(plugin: RNPlugin): Promise<void> {
   await plugin.settings.registerStringSetting({
+    id: SETTING_IDS.TRANSCRIPTION_API_KEY,
+    title: 'Deepgram API Key',
+    description: 'Used only for audio transcription and word timestamps. Get a key at https://console.deepgram.com. For device-only storage, use the Deepgram key field in Audio & Dictation. Separate from your DeepSeek chat key.',
+    defaultValue: '',
+  });
+  await plugin.settings.registerStringSetting({
     id: SETTING_IDS.TRANSCRIPTION_BASE_URL,
-    title: 'Speech-to-Text Base URL',
-    description: 'Audio transcription endpoint, separate from the chat API. Uses your DeepSeek API key. Only change this to a trusted DeepSeek ASR proxy; /v1/tools/asr is appended automatically.',
-    defaultValue: DEFAULT_BASE_URL,
+    title: 'Deepgram Base URL',
+    description: 'Default: https://api.deepgram.com. Only change to a trusted Deepgram proxy; your Deepgram key and audio are sent here. /v1/listen is appended automatically.',
+    defaultValue: DEFAULT_TRANSCRIPTION_BASE_URL,
+  });
+  await plugin.settings.registerDropdownSetting({
+    id: SETTING_IDS.TRANSCRIPTION_LANGUAGE,
+    title: 'Deepgram Audio Language',
+    description: 'Language spoken in the recording, independent of the Tutor explanation language. Uses Nova-3 with word timestamps.',
+    defaultValue: 'en',
+    options: [
+      { key: 'en', label: 'English', value: 'en' },
+      { key: 'vi', label: 'Tiếng Việt', value: 'vi' },
+      { key: 'multi', label: 'Multilingual (mixed languages)', value: 'multi' },
+    ],
   });
   await plugin.settings.registerStringSetting({
     id: SETTING_IDS.API_KEY,
@@ -197,6 +218,25 @@ export async function registerPluginSettings(plugin: RNPlugin): Promise<void> {
       'Automatically start explaining as soon as you open the DeepSeek tab in the Selected Text Menu.',
     defaultValue: true,
   });
+}
+
+export async function loadTranscriptionSettings(plugin: RNPlugin): Promise<{
+  apiKey: string; apiKeySource: 'local' | 'settings' | 'none'; baseUrl: string; language: TranscriptionLanguage;
+}> {
+  const [localKey, settingsKey, baseUrl, language] = await Promise.all([
+    plugin.storage.getLocal<string>(STORAGE_KEYS.LOCAL_TRANSCRIPTION_API_KEY),
+    plugin.settings.getSetting<string>(SETTING_IDS.TRANSCRIPTION_API_KEY),
+    plugin.settings.getSetting<string>(SETTING_IDS.TRANSCRIPTION_BASE_URL),
+    plugin.settings.getSetting<string>(SETTING_IDS.TRANSCRIPTION_LANGUAGE),
+  ]);
+  const local = (localKey || '').trim();
+  const configured = (settingsKey || '').trim();
+  return {
+    apiKey: local || configured,
+    apiKeySource: local ? 'local' : configured ? 'settings' : 'none',
+    baseUrl: (baseUrl || DEFAULT_TRANSCRIPTION_BASE_URL).trim() || DEFAULT_TRANSCRIPTION_BASE_URL,
+    language: language === 'vi' || language === 'multi' ? language : 'en',
+  };
 }
 
 export async function loadDeepSeekSettings(plugin: RNPlugin): Promise<DeepSeekSettings> {

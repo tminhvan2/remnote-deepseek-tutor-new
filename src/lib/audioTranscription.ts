@@ -1,6 +1,6 @@
 import {
   ASR_SAMPLE_RATE, MAX_ASR_BYTES, audioChunkRanges, buildAsrUrl, encodeMonoWav,
-  parseAsrResponse, type TranscriptRecord, type TranscriptSource,
+  parseAsrResponse, type AsrResult, type TimedText, type TranscriptionLanguage, type TranscriptRecord, type TranscriptSource,
 } from './transcript';
 
 export function checkAudioAbort(signal: AbortSignal): void {
@@ -93,21 +93,19 @@ export async function requestAsr(
   endpoint: string,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch
-): Promise<{ text: string; durationMs: number }> {
-  if (!apiKey.trim()) throw new Error('Chưa có DeepSeek API Key. Nhập key trong Settings của plugin hoặc menu Key của Tutor.');
-  if (wav.byteLength > MAX_ASR_BYTES) throw new Error('Đoạn audio vượt giới hạn 8 MiB của API.');
+): Promise<AsrResult> {
+  if (!apiKey.trim()) throw new Error('Chưa có Deepgram API Key. Nhập key trong mục Deepgram của Audio & Dictation hoặc Settings của plugin.');
+  if (wav.byteLength > MAX_ASR_BYTES) throw new Error('Đoạn audio vượt giới hạn xử lý 8 MiB của plugin.');
   return withDeadline(signal, 180000, async requestSignal => {
-    const form = new FormData();
-    form.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav');
     let response: Response;
     try {
       response = await fetcher(endpoint, {
-        method: 'POST', headers: { Authorization: `Bearer ${apiKey.trim()}` },
-        body: form, signal: requestSignal,
+        method: 'POST', headers: { Authorization: `Token ${apiKey.trim()}`, 'Content-Type': 'audio/wav' },
+        body: new Blob([wav], { type: 'audio/wav' }), signal: requestSignal,
       });
     } catch (error: any) {
       if (error?.name === 'AbortError') throw error;
-      throw new Error('Không kết nối được Speech-to-Text API. Kiểm tra mạng, CORS hoặc Speech-to-Text Base URL.');
+      throw new Error('Không kết nối được Deepgram. Kiểm tra mạng, CORS hoặc Deepgram Base URL.');
     }
     if (!response.ok) {
       const messages: Record<number, string> = {
@@ -118,7 +116,7 @@ export async function requestAsr(
         503: 'Dịch vụ đang bận. Thử lại sau.', 504: 'API nhận diện hết thời gian chờ.',
       };
       // Do not expose raw upstream bodies that could echo request credentials.
-      throw new Error(`Speech-to-Text (${response.status}): ${messages[response.status] || 'Không nhận diện được audio. Thử lại sau.'}`);
+      throw new Error(`Deepgram (${response.status}): ${messages[response.status] || 'Không nhận diện được audio. Thử lại sau.'}`);
     }
     return parseAsrResponse(await response.json());
   });
@@ -128,6 +126,7 @@ export async function transcribeAudio(options: {
   source: TranscriptSource;
   apiKey: string;
   baseUrl: string;
+  language?: TranscriptionLanguage;
   signal: AbortSignal;
   file?: Blob;
   previous?: TranscriptRecord | null;
@@ -135,8 +134,8 @@ export async function transcribeAudio(options: {
   onCheckpoint: (record: TranscriptRecord) => Promise<void>;
 }): Promise<TranscriptRecord> {
   const { source, apiKey, signal, onProgress, onCheckpoint } = options;
-  if (!apiKey.trim()) throw new Error('Chưa có DeepSeek API Key. Nhập key trong Settings của plugin hoặc menu Key của Tutor.');
-  const endpoint = buildAsrUrl(options.baseUrl);
+  if (!apiKey.trim()) throw new Error('Chưa có Deepgram API Key. Nhập key trong mục Deepgram của Audio & Dictation hoặc Settings của plugin.');
+  const endpoint = buildAsrUrl(options.baseUrl, options.language);
   onProgress(options.file ? 'Đang giải mã file audio…' : 'Đang tải audio từ Rem…');
   const file = options.file || await fetchAudioBlob(source.audioUrl, signal);
   onProgress('Đang giải mã và chuyển audio sang WAV mono 16 kHz…');
@@ -144,7 +143,8 @@ export async function transcribeAudio(options: {
   const ranges = audioChunkRanges(audio.duration);
   // Reuse only completed contiguous chunks from this exact source and duration.
   // A manually selected file starts a fresh job because it may contain different audio.
-  const previous = !options.file && options.previous?.audioUrl === source.audioUrl &&
+  const previous = !options.file && options.previous?.provider === 'deepgram' && options.previous.transcriptionConfig === endpoint &&
+    options.previous.sourceRemId === source.sourceRemId && options.previous.audioUrl === source.audioUrl &&
     Math.abs(options.previous.duration - audio.duration) < .05 ? options.previous : undefined;
   const chunks = [] as TranscriptRecord['chunks'];
   if (previous) {
@@ -155,7 +155,9 @@ export async function transcribeAudio(options: {
     }
   }
   const record: TranscriptRecord = {
-    ...source, version: 1, duration: audio.duration, chunks, text: chunks.map(c => c.text).filter(Boolean).join('\n\n'),
+    ...source, version: 1, provider: 'deepgram', transcriptionConfig: endpoint,
+    duration: audio.duration, chunks, text: chunks.map(c => c.text).filter(Boolean).join('\n\n'),
+    words: chunks.flatMap(c => c.words || []), segments: chunks.flatMap(c => c.segments || []),
     complete: false, updatedAt: Date.now(),
   };
   for (let i = chunks.length; i < ranges.length; i++) {
@@ -165,7 +167,18 @@ export async function transcribeAudio(options: {
     const samples = audio.getChannelData(0).subarray(Math.round(start * ASR_SAMPLE_RATE), Math.round(end * ASR_SAMPLE_RATE));
     const result = await requestAsr(encodeMonoWav(samples), apiKey, endpoint, signal);
     checkAudioAbort(signal);
-    chunks.push({ start, end, text: result.text });
+    // Deepgram reports times relative to the uploaded chunk. Store original-recording seconds.
+    const offset = (items: TimedText[]) => items.map(item => {
+      if (item.start >= end - start || item.end > end - start + .1) {
+        throw new Error('Timestamp Deepgram nằm ngoài đoạn audio đã gửi.');
+      }
+      return { text: item.text, start: start + item.start, end: Math.min(end, start + item.end) };
+    });
+    const words = offset(result.words);
+    const segments = offset(result.segments);
+    chunks.push({ start, end, text: result.text, words, segments });
+    record.words = [...(record.words || []), ...words];
+    record.segments = [...(record.segments || []), ...segments];
     record.text = chunks.map(c => c.text).filter(Boolean).join('\n\n');
     record.updatedAt = Date.now();
     await onCheckpoint({ ...record, chunks: [...chunks] });

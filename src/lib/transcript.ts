@@ -13,10 +13,13 @@ export interface TranscriptSource {
 
 export interface TranscriptRecord extends TranscriptSource {
   version: 1;
+  provider?: 'deepgram';
+  /** Non-secret request configuration; prevents resuming a different recognition job. */
+  transcriptionConfig?: string;
   duration: number;
   text: string;
-  chunks: TimedText[];
-  /** Aligned words/segments supplied explicitly by the user, not DeepSeek ASR. */
+  chunks: Array<TimedText & { words?: TimedText[]; segments?: TimedText[] }>;
+  /** Deepgram timing or alignment imported explicitly by the user. */
   words?: TimedText[];
   segments?: TimedText[];
   complete: boolean;
@@ -54,14 +57,18 @@ export function getAudioUrls(...richTexts: unknown[]): string[] {
   return [...new Set(urls)];
 }
 
-export function buildAsrUrl(baseUrl = 'https://api.deepseek.com'): string {
+export type TranscriptionLanguage = 'en' | 'vi' | 'multi';
+export const DEFAULT_TRANSCRIPTION_BASE_URL = 'https://api.deepgram.com';
+
+export function buildAsrUrl(baseUrl = DEFAULT_TRANSCRIPTION_BASE_URL, language: TranscriptionLanguage = 'en'): string {
   const url = new URL(baseUrl.trim());
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error('Speech-to-Text Base URL không hợp lệ.');
+    throw new Error('Deepgram Base URL không hợp lệ.');
   }
   const clean = url.href.replace(/\/+$/, '');
-  if (clean.endsWith('/tools/asr')) return clean;
-  return `${clean}${clean.endsWith('/v1') ? '' : '/v1'}/tools/asr`;
+  const endpoint = new URL(clean.endsWith('/v1/listen') ? clean : `${clean}${clean.endsWith('/v1') ? '' : '/v1'}/listen`);
+  endpoint.search = new URLSearchParams({ model: 'nova-3', language, punctuate: 'true', utterances: 'true' }).toString();
+  return endpoint.href;
 }
 
 export function audioChunkRanges(duration: number): Array<{ start: number; end: number }> {
@@ -73,7 +80,7 @@ export function audioChunkRanges(duration: number): Array<{ start: number; end: 
   return ranges;
 }
 
-/** PCM16 mono WAV. Chunking at 16 kHz keeps every request below 8 MiB / 120s. */
+/** PCM16 mono WAV. Short chunks keep browser memory and retries manageable. */
 export function encodeMonoWav(samples: Float32Array, sampleRate = ASR_SAMPLE_RATE): Uint8Array {
   if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48000) throw new Error('Invalid sample rate.');
   const bytes = new Uint8Array(44 + samples.length * 2);
@@ -93,14 +100,37 @@ export function encodeMonoWav(samples: Float32Array, sampleRate = ASR_SAMPLE_RAT
   return bytes;
 }
 
-export function parseAsrResponse(value: unknown): { text: string; durationMs: number } {
-  const data = value as Record<string, unknown> | null;
-  if (!data || typeof data.text !== 'string' || typeof data.duration_ms !== 'number' ||
-      !Number.isFinite(data.duration_ms) || data.duration_ms < 0) {
-    throw new Error('API Speech-to-Text trả về dữ liệu không hợp lệ (cần text và duration_ms).');
-  }
-  // An empty transcript is valid for silence; it must not create an invented answer.
-  return { text: data.text.trim(), durationMs: data.duration_ms };
+export interface AsrResult {
+  text: string;
+  durationMs: number;
+  words: TimedText[];
+  segments: TimedText[];
+}
+
+export function parseAsrResponse(value: unknown): AsrResult {
+  const data = value as any;
+  const alternative = data?.results?.channels?.[0]?.alternatives?.[0];
+  const duration = data?.metadata?.duration;
+  const invalid = () => new Error('Deepgram trả về transcript hoặc timestamp không hợp lệ.');
+  if (!alternative || typeof alternative.transcript !== 'string' || typeof duration !== 'number' ||
+      !Number.isFinite(duration) || duration < 0 || !Array.isArray(alternative.words)) throw invalid();
+  const parse = (items: unknown, word: boolean): TimedText[] => {
+    if (!Array.isArray(items)) throw invalid();
+    let previousEnd = 0;
+    return items.map(item => {
+      const text = word ? item?.punctuated_word ?? item?.word : item?.transcript;
+      if (typeof text !== 'string' || !text.trim() || typeof item.start !== 'number' || typeof item.end !== 'number' ||
+          !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.start >= duration || item.end <= item.start ||
+          item.start < previousEnd - .02 || item.end > duration + .1) throw invalid();
+      previousEnd = item.end;
+      return { text: text.trim(), start: item.start, end: Math.min(duration, item.end) };
+    });
+  };
+  const words = parse(alternative.words, true);
+  const segments = parse(data.results.utterances ?? [], false);
+  // Silence is valid. A nonempty transcript without word alignment must not look fully aligned.
+  if (alternative.transcript.trim() && !words.length) throw invalid();
+  return { text: alternative.transcript.trim(), durationMs: duration * 1000, words, segments };
 }
 
 export type DictationMode = 'word' | 'phrase' | 'sentence';

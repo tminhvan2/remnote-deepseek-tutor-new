@@ -5,7 +5,7 @@ import '../index.css';
 import { DictationPractice } from '../components/DictationPractice';
 import { checkAudioAbort, transcribeAudio } from '../lib/audioTranscription';
 import { copyTextReliably } from '../lib/clipboard';
-import { DEFAULT_BASE_URL, loadDeepSeekSettings, SETTING_IDS } from '../lib/settings';
+import { loadTranscriptionSettings, STORAGE_KEYS } from '../lib/settings';
 import { saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY, type AudioResolutionDiagnostics } from '../lib/transcriptRem';
 import {
   TRANSCRIPT_CONSUMED_KEY, TRANSCRIPT_LAST_KEY, TRANSCRIPT_REQUEST_KEY,
@@ -25,6 +25,9 @@ export function AudioTranscriptWidget() {
   const [error, setError] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [fileUrl, setFileUrl] = useState('');
+  const [deepgramKey, setDeepgramKey] = useState('');
+  const [keySource, setKeySource] = useState<'local' | 'settings' | 'none'>('none');
+  const [savingKey, setSavingKey] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const savingRef = useRef(false);
@@ -59,11 +62,10 @@ export function AudioTranscriptWidget() {
     controller.current = abort;
     setBusy(true); setError('');
     try {
-      const settings = await loadDeepSeekSettings(plugin);
-      const baseUrl = await plugin.settings.getSetting<string>(SETTING_IDS.TRANSCRIPTION_BASE_URL) || DEFAULT_BASE_URL;
+      const settings = await loadTranscriptionSettings(plugin);
       checkAudioAbort(abort.signal);
       const next = await transcribeAudio({
-        source: target, previous, file: selectedFile, apiKey: settings.apiKey, baseUrl,
+        source: target, previous, file: selectedFile, apiKey: settings.apiKey, baseUrl: settings.baseUrl, language: settings.language,
         signal: abort.signal, onCheckpoint: checkpoint,
         onProgress: message => { if (mounted.current) setStatus(message); },
       });
@@ -83,6 +85,9 @@ export function AudioTranscriptWidget() {
 
   useEffect(() => {
     mounted.current = true;
+    void loadTranscriptionSettings(plugin).then(settings => {
+      if (mounted.current) setKeySource(settings.apiKeySource);
+    }).catch(() => { if (mounted.current) setError('Không đọc được cấu hình Deepgram.'); });
     void (async () => {
       const last = await plugin.storage.getLocal<TranscriptSource>(TRANSCRIPT_LAST_KEY);
       if (!last || !mounted.current || sourceRef.current) return;
@@ -140,8 +145,29 @@ export function AudioTranscriptWidget() {
   }
 
   const disabled = busy || saving;
+  async function saveKey(remove = false) {
+    if (savingKey || disabled) return;
+    setSavingKey(true); setError('');
+    try {
+      await plugin.storage.setLocal(STORAGE_KEYS.LOCAL_TRANSCRIPTION_API_KEY, remove ? '' : deepgramKey.trim());
+      const settings = await loadTranscriptionSettings(plugin);
+      if (!mounted.current) return;
+      setDeepgramKey(''); setKeySource(settings.apiKeySource);
+      setStatus(remove ? 'Đã xóa Deepgram key trên thiết bị. Key trong Settings (nếu có) sẽ được dùng.' : 'Đã lưu Deepgram key trên thiết bị này.');
+    } catch { if (mounted.current) setError('Không lưu được Deepgram key.'); }
+    finally { if (mounted.current) setSavingKey(false); }
+  }
   return <main className="at-root">
     <header className="at-header"><span className="at-brand">DeepSeek Tutor</span><h1>Audio &amp; Dictation</h1></header>
+    <details className="at-import"><summary>Deepgram API Key</summary>
+      <p className="at-meta">Nhận diện và timestamp dùng Deepgram Nova-3. {keySource === 'local' ? 'Đang dùng key trên thiết bị.' : keySource === 'settings' ? 'Đang dùng key trong Settings.' : 'Chưa có Deepgram key.'} Chọn ngôn ngữ audio trong Settings → Deepgram Audio Language (mặc định English).</p>
+      <label className="at-field" htmlFor="at-deepgram-key">Deepgram key riêng cho thiết bị này</label>
+      <input id="at-deepgram-key" type="password" autoComplete="off" value={deepgramKey} disabled={disabled || savingKey} onChange={e => setDeepgramKey(e.target.value)} />
+      <div className="at-row"><button disabled={disabled || savingKey || !deepgramKey.trim()} onClick={() => void saveKey()}>Lưu key trên thiết bị</button>
+        {keySource === 'local' && <button disabled={disabled || savingKey} onClick={() => void saveKey(true)}>Xóa key trên thiết bị</button>}</div>
+    </details>
+    {status && <p role="status">{status}</p>}
+    {error && <p className="at-error" role="alert">{error}</p>}
     {resolution?.error && <section aria-label="Lỗi tìm audio">
       <p role="alert" className="at-error">{resolution.error}</p>
       <details className="at-import"><summary>Chi tiết lỗi tìm audio</summary>
@@ -158,8 +184,7 @@ export function AudioTranscriptWidget() {
         {record && <span className="at-meta">{formatAudioTime(record.duration)} · {record.chunks.length} đoạn{!record.complete ? ' · chưa xong' : ''}</span>}</div>
       <nav className="at-tabs" aria-label="Audio"><button aria-pressed={tab === 'transcript'} onClick={() => setTab('transcript')}>Transcript</button>
         <button aria-pressed={tab === 'practice'} onClick={() => setTab('practice')}>Dictation</button></nav>
-      {status && <p role="status">{status}</p>}
-      {error && <p className="at-error" role="alert">{error}</p>}
+      {record && record.provider !== 'deepgram' && <p className="at-notice">Transcript cũ vẫn dùng được. Chọn Nhận diện lại để lấy timestamp từng từ bằng Deepgram (gọi API).</p>}
       {busy && <button disabled={saving} onClick={() => controller.current?.abort()}>Dừng nhận diện</button>}
       {tab === 'transcript' ? <section aria-label="Bản chép lời">
         <div className="at-row">
@@ -170,7 +195,7 @@ export function AudioTranscriptWidget() {
             setError(''); void insert(record).catch((err: any) => setError(err?.message || 'Không chèn được transcript.'));
           }}>{record.saveComplete ? 'Đã chèn vào Rem' : 'Chèn vào Rem'}</button>}
         </div>
-        <p className="at-meta">Nhận diện gửi audio tới Speech-to-Text API bằng key của bạn. Mở tab hoặc luyện dictation không gọi API.</p>
+        <p className="at-meta">Nhận diện gửi audio tới Deepgram bằng Deepgram key của bạn và lưu timestamp từng từ. Mở tab hoặc luyện dictation không gọi API.</p>
         <details className="at-import"><summary>File thay thế khi không đọc được audio</summary>
           <p className="at-meta">Chọn đúng bản audio trong Rem. File chỉ dùng trên thiết bị này; nhận diện bằng file thay thế sẽ bắt đầu lại từ đầu.</p>
           <label className="at-field" htmlFor="at-audio-file">File audio thay thế</label>
@@ -185,8 +210,8 @@ export function AudioTranscriptWidget() {
           <div className="at-row"><button disabled={!record.text} onClick={() => void copyTextReliably(record.text).then(ok => {
             if (!ok) setError('Không sao chép được. Hãy chọn văn bản rồi sao chép thủ công.'); else setStatus('Đã sao chép transcript.');
           }).catch(() => setError('Không sao chép được transcript.'))}>Sao chép</button><button onClick={download}>Xuất JSON</button></div>
-          <div className="at-transcript">{record.chunks.map((chunk, index) => <article key={index}>
-            <span className="at-meta">{formatAudioTime(chunk.start)}–{formatAudioTime(chunk.end)} · mốc đoạn xử lý</span>
+          <div className="at-transcript">{(record.segments?.length ? record.segments : record.chunks).map((chunk, index) => <article key={index}>
+            <span className="at-meta">{formatAudioTime(chunk.start)}–{formatAudioTime(chunk.end)} · {record.segments?.length ? 'mốc lời nói' : 'mốc đoạn xử lý'}</span>
             <p>{chunk.text || '(Không nhận diện được lời nói trong đoạn này.)'}</p>
           </article>)}</div>
         </>}
