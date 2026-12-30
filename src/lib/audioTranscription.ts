@@ -171,11 +171,13 @@ export async function transcribeAudio(options: {
     // clamped cleanly to [start, end] so saved JSON always satisfies strict monotonic bounds.
     const chunkDuration = end - start;
     const minSpan = Math.min(0.001, chunkDuration / 2);
+    const maxStartOvershoot = Math.min(1.5, Math.max(0.25, chunkDuration * 0.25));
+    const maxEndOvershoot = Math.min(3.0, Math.max(0.5, chunkDuration * 0.5));
     const offset = (items: TimedText[]) => {
       const shifted: TimedText[] = [];
       for (const item of items) {
-        if (item.start < -0.02 || item.start > chunkDuration + 0.25 || item.end > chunkDuration + 0.5) {
-          throw new Error('Timestamp Deepgram nằm ngoài đoạn audio đã gửi.');
+        if (item.start < -0.02 || item.start > chunkDuration + maxStartOvershoot || item.end > chunkDuration + maxEndOvershoot) {
+          throw new Error(`Timestamp Deepgram nằm ngoài đoạn audio đã gửi (start=${item.start.toFixed(2)}s, end=${item.end.toFixed(2)}s, đoạn=${chunkDuration.toFixed(2)}s).`);
         }
         let itemStart = start + Math.max(0, Math.min(item.start, chunkDuration));
         let itemEnd = start + Math.max(0, Math.min(item.end, chunkDuration));

@@ -141,10 +141,14 @@ function normalizeAsrTimedItems(
         !Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) {
       throw invalid('timestamp không phải số');
     }
-    if (rawStart < -0.02) throw invalid('start < 0');
+    if (rawStart < -0.02) throw invalid(`start < 0 (${rawStart.toFixed(2)}s)`);
     if (duration <= 0) throw invalid('thời lượng bằng 0 nhưng có lời nói');
-    if (rawStart > duration + 0.25 || rawEnd > duration + 0.5) throw invalid('timestamp vượt thời lượng đoạn audio');
-    if (rawEnd < rawStart - 0.02) throw invalid('end < start');
+    const maxStartOvershoot = Math.min(1.5, Math.max(0.25, duration * 0.25));
+    const maxEndOvershoot = Math.min(3.0, Math.max(0.5, duration * 0.5));
+    if (rawStart > duration + maxStartOvershoot || rawEnd > duration + maxEndOvershoot) {
+      throw invalid(`timestamp vượt thời lượng đoạn audio: start=${rawStart.toFixed(2)}s, end=${rawEnd.toFixed(2)}s, duration=${duration.toFixed(2)}s`);
+    }
+    if (rawEnd < rawStart - 0.02) throw invalid(`end < start (${rawStart.toFixed(2)}s..${rawEnd.toFixed(2)}s)`);
 
     const clampedRawStart = Math.max(0, Math.min(rawStart, duration));
     const clampedRawEnd = Math.max(clampedRawStart, Math.min(rawEnd, duration));

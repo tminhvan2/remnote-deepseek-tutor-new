@@ -117,7 +117,8 @@ test('Deepgram parser normalizes real Nova-3 quirks (zero-width spelled letters,
             // Real Nova-3 ~14s acoustic-window boundary overlap (e.g. 0.785s tail padding on "three" before "abuthnot")
             { word: 'three', punctuated_word: 'three', start: 41.805, end: 43.565 },
             { word: 'abuthnot', punctuated_word: 'Abuthnot', start: 42.78, end: 43.74 },
-            { word: 'acting', punctuated_word: 'acting', start: 109.98, end: 110.22 },
+            // Real Nova-3 trailing window-padding at the end of a 110s chunk (>0.5s past duration)
+            { word: 'acting', punctuated_word: 'acting', start: 109.98, end: 111.75 },
           ],
         }],
       }],
@@ -125,7 +126,7 @@ test('Deepgram parser normalizes real Nova-3 quirks (zero-width spelled letters,
         { transcript: '   ', start: 1.0, end: 1.5 },
         { transcript: 'Speaker one talks.', start: 10.0, end: 20.45 },
         { transcript: 'Oh yes.', start: 20.10, end: 20.70 },
-        { transcript: 'Clipped end', start: 109.98, end: 110.22 },
+        { transcript: 'Clipped end', start: 109.98, end: 111.75 },
       ],
     },
   };
