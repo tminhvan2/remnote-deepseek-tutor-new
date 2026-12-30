@@ -399,12 +399,22 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
         </button>}
       </div>
       {unit ? <>
-      <div className="at-exercise-nav"><button type="button" className="at-round" aria-label="Câu trước" disabled={safeIndex <= 0} onClick={() => move(-1)}>‹</button>
+      <div className="at-exercise-nav">
+        <button type="button" className="at-round" aria-label="Câu trước" title="Câu trước (Alt + ←)" disabled={safeIndex <= 0} onClick={() => move(-1)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m15 6-6 6 6 6" />
+          </svg>
+        </button>
         <div className="at-exercise-title">
           <h2>Câu {safeIndex + 1} / {units.length}</h2>
           {skippedPlainCount > 0 && <span className="at-meta">Đã bỏ qua {skippedPlainCount} câu thường</span>}
         </div>
-        <button type="button" className="at-round" aria-label="Câu tiếp" disabled={safeIndex >= units.length - 1} onClick={() => move(1)}>›</button></div>
+        <button type="button" className="at-round" aria-label="Câu tiếp" title="Câu tiếp (Alt + →)" disabled={safeIndex >= units.length - 1} onClick={() => move(1)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </button>
+      </div>
       <audio ref={audio} src={audioUrl} preload="none" onEnded={finishClip} onTimeUpdate={() => {
         if (audio.current) setElapsed(Math.max(0, Math.min(clipDuration, audio.current.currentTime - (unit.start || 0))));
         if (endRef.current !== undefined && audio.current && audio.current.currentTime >= endRef.current) finishClip();

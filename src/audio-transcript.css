@@ -92,8 +92,8 @@
 .at-root .at-play { display: grid; place-items: center; width: 44px; height: 44px; padding: 10px; border: 0; border-radius: 50%; background: var(--at-green); color: #fff; flex: none; }
 .at-play svg { width: 22px; height: 22px; fill: currentColor; }
 .at-root .at-play:hover:not(:disabled) { background: var(--at-green); opacity: .9; }
-.at-root .at-round { display: grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 6px; border-radius: 50%; flex: none; font-size: 20px; }
-.at-round svg { width: 20px; height: 20px; }
+.at-root .at-round { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; flex: none; line-height: 0; }
+.at-round svg { display: block; width: 18px; height: 18px; }
 .at-round[aria-pressed=true] { color: var(--at-green); border-color: currentColor; }
 .at-play-progress { flex: 1 1 60px; height: 5px; border-radius: 3px; background: var(--at-border); overflow: hidden; }
 .at-play-progress span { display: block; height: 100%; background: var(--at-green); }
