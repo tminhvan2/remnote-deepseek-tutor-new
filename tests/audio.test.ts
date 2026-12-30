@@ -13,7 +13,7 @@ import { requestAsr, transcribeAudio } from '../src/lib/audioTranscription';
 import { loadTranscriptionSettings, registerPluginSettings, SETTING_IDS, STORAGE_KEYS } from '../src/lib/settings';
 import { loadSyncedTranscript, openTranscriptCommand, readRemAudioUrls, resolveTranscriptSource, saveTranscriptToRem, TRANSCRIPT_RESOLUTION_KEY } from '../src/lib/transcriptRem';
 import { parseSavedTranscript, serializeTranscript } from '../src/lib/transcriptPortable';
-import { selectVocabularyGaps, IELTS_STUDY_ENTRY_COUNT } from '../src/lib/ieltsVocabulary';
+import { selectVocabularyGaps, IELTS_STUDY_ENTRY_COUNT, IELTS_VOCABULARY_SOURCE_COUNTS } from '../src/lib/ieltsVocabulary';
 import { IELTS_STUDY_PHRASES, IELTS_VOCABULARY_FAMILIES } from '../src/data/ieltsVocabulary';
 
 const fixture = (): TranscriptRecord => ({
@@ -665,4 +665,40 @@ test('practice renders accessible controls without showing answers before checki
   assert.ok(html.includes('at-answer'));
   assert.ok(!html.includes('Please open the window'));
   assert.ok(html.includes('110 giây'));
+  assert.ok(html.includes('Tự phát audio trong câu'));
+  assert.ok(html.includes('class="at-autoplay-btn" aria-pressed="false"'));
+  assert.ok(html.includes('NAWL 1.2'));
+  assert.ok(html.includes('NGSL 1.2'));
+  assert.ok(html.includes('Cụm luyện'));
+  assert.ok(html.includes('957'));
+  assert.ok(html.includes('843'));
+  assert.ok(html.includes('200'));
+  assert.ok(html.includes('https://www.newgeneralservicelist.com/new-academic-word-list'));
+  assert.ok(html.includes('https://www.newgeneralservicelist.com/new-general-service-list'));
+  assert.ok(html.includes('https://creativecommons.org/licenses/by-sa/4.0/'));
+  assert.ok(html.includes('Charles Browne, Brent Culligan và Joseph Phillips'));
+});
+
+test('vocabulary source filters isolate NAWL 1.2, NGSL 1.2, and curated phrases accurately', () => {
+  assert.deepEqual(IELTS_VOCABULARY_SOURCE_COUNTS, { academic: 957, general: 843, phrase: 200 });
+  const words = 'Researchers conducted research on climate change to absorb information in the city.'.split(' ');
+  const phraseOnly = selectVocabularyGaps(words, 3, 2, 7, ['phrase']);
+  assert.ok(phraseOnly.length > 0);
+  assert.ok(phraseOnly.every(gap => gap.source === 'phrase'));
+
+  const academicOnly = selectVocabularyGaps(words, 3, 2, 7, ['academic']);
+  assert.ok(academicOnly.length > 0);
+  assert.ok(academicOnly.every(gap => gap.source === 'academic'));
+
+  const generalOnly = selectVocabularyGaps(words, 3, 2, 7, ['general']);
+  assert.ok(generalOnly.length > 0);
+  assert.ok(generalOnly.every(gap => gap.source === 'general'));
+
+  const record = fixture();
+  record.duration = 6;
+  record.words = words.map((text, idx) => ({ text, start: idx * .4, end: idx * .4 + .3 }));
+  const exercises = buildDictationExercises(record, 'cloze', 3, { seed: 7, maxBlanks: 2, vocabSources: ['academic'] });
+  assert.equal(exercises.length, 1);
+  assert.ok(exercises[0].blanks.length > 0);
+  assert.ok(exercises[0].blanks.every(gap => gap.source === 'academic'));
 });

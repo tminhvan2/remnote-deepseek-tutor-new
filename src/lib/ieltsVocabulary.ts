@@ -1,6 +1,16 @@
 import { IELTS_PHRASE_WORD_FORMS, IELTS_STUDY_ENTRY_COUNT, IELTS_STUDY_PHRASES, IELTS_VOCABULARY_FAMILIES } from '../data/ieltsVocabulary';
 
 export { IELTS_STUDY_ENTRY_COUNT };
+export type VocabularySourceFilter = 'academic' | 'general' | 'phrase';
+
+export const ALL_VOCABULARY_SOURCES: readonly VocabularySourceFilter[] = ['academic', 'general', 'phrase'];
+
+export const IELTS_VOCABULARY_SOURCE_COUNTS = {
+  academic: IELTS_VOCABULARY_FAMILIES.filter(([, , source]) => source === 'academic').length,
+  general: IELTS_VOCABULARY_FAMILIES.filter(([, , source]) => source === 'general').length,
+  phrase: IELTS_STUDY_PHRASES.length,
+} as const;
+
 export interface VocabularyGap {
   start: number;
   end: number;
@@ -22,16 +32,23 @@ few little first second third next last own well about after before through betw
 across around toward towards up down out off back away else otherwise really almost rather`.split(/\s+/));
 
 type PhrasePattern = { term: string; tokens: Set<string>[] };
-let cachedIndex: { vocabulary: Map<string, { term: string; source: 'academic' | 'general' }>; phrasesByFirstWord: Map<string, PhrasePattern[]> } | undefined;
+let cachedIndex: {
+  academicVocabulary: Map<string, string>;
+  generalVocabulary: Map<string, string>;
+  phrasesByFirstWord: Map<string, PhrasePattern[]>;
+} | undefined;
+
 function vocabularyIndex() {
   if (cachedIndex) return cachedIndex;
   const families = new Map(IELTS_VOCABULARY_FAMILIES.map(([term, forms]) => [term, new Set(forms.map(normalizeVocabularyToken))]));
   for (const [term, forms] of Object.entries(IELTS_PHRASE_WORD_FORMS)) families.set(term, new Set(forms.map(normalizeVocabularyToken)));
-  const vocabulary = new Map<string, { term: string; source: 'academic' | 'general' }>();
+  const academicVocabulary = new Map<string, string>();
+  const generalVocabulary = new Map<string, string>();
   for (const [term, forms, source] of IELTS_VOCABULARY_FAMILIES) {
+    const target = source === 'academic' ? academicVocabulary : generalVocabulary;
     for (const form of forms) {
       const key = normalizeVocabularyToken(form);
-      if (!vocabulary.has(key) || source === 'academic') vocabulary.set(key, { term, source });
+      if (!target.has(key)) target.set(key, term);
     }
   }
   const phrasesByFirstWord = new Map<string, PhrasePattern[]>();
@@ -40,12 +57,21 @@ function vocabularyIndex() {
     const pattern = { term, tokens };
     for (const form of tokens[0]) phrasesByFirstWord.set(form, [...(phrasesByFirstWord.get(form) || []), pattern]);
   }
-  return cachedIndex = { vocabulary, phrasesByFirstWord };
+  return cachedIndex = { academicVocabulary, generalVocabulary, phrasesByFirstWord };
 }
 
 /** Seeded only to keep a session stable while typing; this is not security randomness. */
-export function selectVocabularyGaps(context: string[], maxWords: number, maxBlanks: number, seed: number): VocabularyGap[] {
-  const { vocabulary, phrasesByFirstWord } = vocabularyIndex();
+export function selectVocabularyGaps(
+  context: string[],
+  maxWords: number,
+  maxBlanks: number,
+  seed: number,
+  enabledSources?: readonly VocabularySourceFilter[]
+): VocabularyGap[] {
+  const { academicVocabulary, generalVocabulary, phrasesByFirstWord } = vocabularyIndex();
+  const activeSources = new Set<VocabularySourceFilter>(
+    enabledSources && enabledSources.length > 0 ? enabledSources : ALL_VOCABULARY_SOURCES
+  );
   let state = seed >>> 0;
   const random = () => {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
@@ -54,7 +80,7 @@ export function selectVocabularyGaps(context: string[], maxWords: number, maxBla
   const tokens = context.map(normalizeVocabularyToken);
   const candidates: Array<VocabularyGap & { priority: number; order: number }> = [];
   for (let start = 0; start < tokens.length; start++) {
-    if (maxWords > 1) {
+    if (activeSources.has('phrase') && maxWords > 1) {
       for (const phrase of phrasesByFirstWord.get(tokens[start]) || []) {
         if (phrase.tokens.length > maxWords || start + phrase.tokens.length > tokens.length) continue;
         if (phrase.tokens.every((forms, offset) => forms.has(tokens[start + offset]))) {
@@ -62,9 +88,16 @@ export function selectVocabularyGaps(context: string[], maxWords: number, maxBla
         }
       }
     }
-    const entry = vocabulary.get(tokens[start]);
-    if (entry && !functionWords.has(tokens[start]) && tokens[start].length >= 3) {
-      candidates.push({ start, end: start + 1, ...entry, priority: entry.source === 'academic' ? 2 : 1, order: random() });
+    if (!functionWords.has(tokens[start]) && tokens[start].length >= 3) {
+      const academicTerm = activeSources.has('academic') ? academicVocabulary.get(tokens[start]) : undefined;
+      if (academicTerm) {
+        candidates.push({ start, end: start + 1, term: academicTerm, source: 'academic', priority: 2, order: random() });
+      } else {
+        const generalTerm = activeSources.has('general') ? generalVocabulary.get(tokens[start]) : undefined;
+        if (generalTerm) {
+          candidates.push({ start, end: start + 1, term: generalTerm, source: 'general', priority: 1, order: random() });
+        }
+      }
     }
   }
   if (!candidates.length) {

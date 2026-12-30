@@ -1,4 +1,4 @@
-import { selectVocabularyGaps, type VocabularyGap } from './ieltsVocabulary';
+import { selectVocabularyGaps, type VocabularyGap, type VocabularySourceFilter } from './ieltsVocabulary';
 
 /** Times are seconds relative to the original audio, never inferred from text length. */
 export interface TimedText {
@@ -155,12 +155,18 @@ export interface DictationExercise extends DictationUnit {
 
 /** One exercise per sentence. Playback always covers the sentence, regardless of its gaps. */
 export function buildDictationExercises(record: TranscriptRecord, type: 'cloze' | 'sentence', gapSize = 1,
-  options: { seed?: number; maxBlanks?: number } = {}): DictationExercise[] {
+  options: { seed?: number; maxBlanks?: number; vocabSources?: readonly VocabularySourceFilter[] } = {}): DictationExercise[] {
   return buildDictationUnits(record, 'sentence').map((sentence, index) => {
     const context = sentence.text.match(/\S+/gu) || [];
     const blanks: VocabularyGap[] = type === 'sentence'
       ? [{ start: 0, end: context.length, term: sentence.text, source: 'sentence' }]
-      : selectVocabularyGaps(context, gapSize, options.maxBlanks ?? 2, (options.seed ?? 1) + index * 2654435761);
+      : selectVocabularyGaps(
+          context,
+          gapSize,
+          options.maxBlanks ?? 2,
+          (options.seed ?? 1) + index * 2654435761,
+          options.vocabSources
+        );
     return { ...sentence, context, blanks, sentenceText: sentence.text,
       text: blanks.flatMap(blank => context.slice(blank.start, blank.end)).join(' ') };
   }).filter(exercise => exercise.blanks.length > 0);

@@ -3,7 +3,38 @@ import {
   buildDictationExercises, formatDictationTime, normalizeDictation, parseTimestampJson, scoreDictation,
   type TranscriptRecord,
 } from '../lib/transcript';
-import { IELTS_STUDY_ENTRY_COUNT } from '../lib/ieltsVocabulary';
+import {
+  ALL_VOCABULARY_SOURCES,
+  IELTS_STUDY_ENTRY_COUNT,
+  IELTS_VOCABULARY_SOURCE_COUNTS,
+  type VocabularySourceFilter,
+} from '../lib/ieltsVocabulary';
+
+const VOCAB_SOURCE_BADGES: Array<{
+  id: VocabularySourceFilter;
+  label: string;
+  count: number;
+  title: string;
+}> = [
+  {
+    id: 'academic',
+    label: 'NAWL 1.2',
+    count: IELTS_VOCABULARY_SOURCE_COUNTS.academic,
+    title: '957 từ học thuật từ NAWL 1.2 (Charles Browne, Brent Culligan & Joseph Phillips — CC BY-SA 4.0)',
+  },
+  {
+    id: 'general',
+    label: 'NGSL 1.2',
+    count: IELTS_VOCABULARY_SOURCE_COUNTS.general,
+    title: '843 từ nội dung từ NGSL 1.2 (Charles Browne, Brent Culligan & Joseph Phillips — CC BY-SA 4.0)',
+  },
+  {
+    id: 'phrase',
+    label: 'Cụm luyện',
+    count: IELTS_VOCABULARY_SOURCE_COUNTS.phrase,
+    title: '200 cụm từ được biên soạn cho bài luyện nghe chép',
+  },
+];
 
 export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   record: TranscriptRecord;
@@ -13,6 +44,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const [type, setType] = useState<'cloze' | 'sentence'>('cloze');
   const [gapSize, setGapSize] = useState(1);
   const [maxBlanks, setMaxBlanks] = useState(2);
+  const [vocabSources, setVocabSources] = useState<VocabularySourceFilter[]>([...ALL_VOCABULARY_SOURCES]);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 4294967296));
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<string[]>([]);
@@ -24,6 +56,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const [speed, setSpeed] = useState(1);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
+  const [autoPlay, setAutoPlay] = useState(false);
   const [error, setError] = useState('');
   const [json, setJson] = useState('');
   const [importing, setImporting] = useState(false);
@@ -32,16 +65,25 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const section = useRef<HTMLElement>(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout>>();
   const replayTimer = useRef<ReturnType<typeof setTimeout>>();
+  const autoPlayTimer = useRef<ReturnType<typeof setTimeout>>();
   const endRef = useRef<number | undefined>();
   const startRef = useRef(0);
   const loopRef = useRef(false);
+  const autoPlayRef = useRef(false);
   const speedRef = useRef(speed);
   loopRef.current = loop;
+  autoPlayRef.current = autoPlay;
   speedRef.current = speed;
   const playGeneration = useRef(0);
   const activeBlankRef = useRef(0);
-  const units = useMemo(() => buildDictationExercises(record, type, gapSize, { seed, maxBlanks }), [record, type, gapSize, seed, maxBlanks]);
+  const lastSentenceKeyRef = useRef('');
+
+  const units = useMemo(
+    () => buildDictationExercises(record, type, gapSize, { seed, maxBlanks, vocabSources }),
+    [record, type, gapSize, seed, maxBlanks, vocabSources]
+  );
   const unit = units[Math.min(index, units.length - 1)];
+  const sentenceKey = unit ? `${audioUrl}|${index}|${unit.start ?? ''}|${unit.end ?? ''}` : '';
   const blankPositions = unit?.blanks.flatMap(blank => Array.from({ length: blank.end - blank.start }, (_, offset) => blank.start + offset)) || [];
   const blankWords = blankPositions.map(position => unit.context[position]);
   const allChecked = blankWords.length > 0 && blankWords.every((_, blank) => checked[blank]);
@@ -49,6 +91,29 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     : checked[activeBlank] ? scoreDictation(answers[activeBlank] || '', blankWords[activeBlank] || '') : null;
   const clipDuration = Math.max(0, (unit?.end ?? record.duration) - (unit?.start || 0));
   const ratio = Math.min(1, elapsed / Math.max(.01, clipDuration));
+
+  const allSourcesSelected = ALL_VOCABULARY_SOURCES.every(source => vocabSources.includes(source));
+  const activeVocabCount = vocabSources.reduce((sum, source) => sum + IELTS_VOCABULARY_SOURCE_COUNTS[source], 0);
+
+  function toggleVocabSource(source: VocabularySourceFilter) {
+    let next: VocabularySourceFilter[];
+    if (allSourcesSelected) {
+      next = [source];
+    } else if (vocabSources.includes(source)) {
+      const remaining = vocabSources.filter(item => item !== source);
+      next = remaining.length > 0 ? remaining : [...ALL_VOCABULARY_SOURCES];
+    } else {
+      next = ALL_VOCABULARY_SOURCES.filter(item => item === source || vocabSources.includes(item));
+    }
+    setVocabSources(next);
+    if (gapSize === 1 && next.includes('phrase') && (next.length === 1 || source === 'phrase')) {
+      setGapSize(3);
+    }
+  }
+
+  function selectAllVocabSources() {
+    setVocabSources([...ALL_VOCABULARY_SOURCES]);
+  }
 
   function focusInput(index = 0, preventScroll = false) { inputs.current[index]?.focus({ preventScroll }); }
   function move(step: number) {
@@ -79,6 +144,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     playGeneration.current++;
     clearTimeout(stopTimer.current);
     clearTimeout(replayTimer.current);
+    clearTimeout(autoPlayTimer.current);
     endRef.current = undefined;
     audio.current?.pause();
     setPlaying(false);
@@ -143,6 +209,16 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     }
   }
 
+  function toggleAutoPlay() {
+    const next = !autoPlay;
+    setAutoPlay(next);
+    autoPlayRef.current = next;
+    clearTimeout(autoPlayTimer.current);
+    if (next && unit && !playing) {
+      void play();
+    }
+  }
+
   useEffect(() => {
     setIndex(0);
   }, [record, audioUrl]);
@@ -153,11 +229,19 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     focusInput(0, true);
   }, [unit, audioUrl]);
   useEffect(() => {
+    const changed = sentenceKey && sentenceKey !== lastSentenceKeyRef.current;
+    lastSentenceKeyRef.current = sentenceKey;
+    if (!changed || !autoPlayRef.current || !unit) return;
+    clearTimeout(autoPlayTimer.current);
+    autoPlayTimer.current = setTimeout(() => { void play(); }, 60);
+    return () => { clearTimeout(autoPlayTimer.current); };
+  }, [sentenceKey]);
+  useEffect(() => {
     if (audio.current) audio.current.playbackRate = speed;
   }, [speed]);
   useEffect(() => () => {
     playGeneration.current++;
-    clearTimeout(stopTimer.current); clearTimeout(replayTimer.current);
+    clearTimeout(stopTimer.current); clearTimeout(replayTimer.current); clearTimeout(autoPlayTimer.current);
     audio.current?.pause();
   }, []);
 
@@ -183,7 +267,33 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
       </select></label>
       <button type="button" onClick={() => setSeed(previous => (previous + 1013904223) >>> 0)}>Đổi blank</button>
     </div>}
-    <p className="at-meta">Luôn nghe cả câu. {type === 'cloze' && `Blank ngẫu nhiên ưu tiên ${IELTS_STUDY_ENTRY_COUNT.toLocaleString('vi-VN')} mục từ/cụm ôn IELTS; nếu câu không có mục phù hợp, dùng từ nội dung khác.`}</p>
+    {type === 'cloze' && <div className="at-vocab-picker">
+      <div className="at-vocab-header">
+        <span>Bộ từ / cụm ưu tiên</span>
+        <span className="at-meta">{activeVocabCount.toLocaleString('vi-VN')} / {IELTS_STUDY_ENTRY_COUNT.toLocaleString('vi-VN')} mục</span>
+      </div>
+      <div className="at-vocab-badges" role="group" aria-label="Chọn bộ từ và cụm từ luyện tập">
+        <button type="button" className="at-badge" aria-pressed={allSourcesSelected} onClick={selectAllVocabSources}>
+          Tất cả <span className="at-badge-count">{IELTS_STUDY_ENTRY_COUNT.toLocaleString('vi-VN')}</span>
+        </button>
+        {VOCAB_SOURCE_BADGES.map(item => (
+          <button
+            key={item.id}
+            type="button"
+            className="at-badge"
+            title={item.title}
+            aria-pressed={!allSourcesSelected && vocabSources.includes(item.id)}
+            onClick={() => toggleVocabSource(item.id)}
+          >
+            {item.label} <span className="at-badge-count">{item.count}</span>
+          </button>
+        ))}
+      </div>
+      <p className="at-meta at-vocab-attribution">
+        957 từ học thuật từ <a href="https://www.newgeneralservicelist.com/new-academic-word-list" target="_blank" rel="noopener noreferrer">NAWL 1.2</a>, 843 từ nội dung từ <a href="https://www.newgeneralservicelist.com/new-general-service-list" target="_blank" rel="noopener noreferrer">NGSL 1.2</a> và 200 cụm được biên soạn cho bài luyện. NGSL/NAWL: Charles Browne, Brent Culligan và Joseph Phillips. Dữ liệu được điều chỉnh theo <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Đây là bộ ôn tập, không phải danh sách chính thức của IELTS.
+      </p>
+    </div>}
+    <p className="at-meta">Luôn nghe cả câu. {type === 'cloze' && `Blank ngẫu nhiên ưu tiên ${activeVocabCount.toLocaleString('vi-VN')} mục từ/cụm đang chọn; nếu câu không có mục phù hợp, dùng từ nội dung khác.`}</p>
     {!record.words?.length && <p className="at-notice">{record.segments?.length
       ? 'Có mốc theo đoạn. Bài theo từ/cụm/câu sẽ phát đoạn chứa đáp án; cần mốc từng từ để cắt sát hơn.'
       : 'Transcript này chưa có mốc từng từ/câu. Bài luyện phát đoạn gốc chứa đáp án (tối đa 110 giây). Nhận diện lại bằng Deepgram hoặc nhập timestamp bên dưới để nghe đúng từ hoặc cụm.'}</p>}
@@ -196,7 +306,23 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
         <div className="at-play-progress" role="progressbar" aria-label="Tiến độ đoạn nghe" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)}><span style={{ width: `${ratio * 100}%` }} /></div>
         <span className="at-meta at-play-time">{formatDictationTime(elapsed)}/{formatDictationTime(clipDuration)}</span>
         <label className="at-speed"><span className="at-sr-only">Tốc độ</span><select aria-label="Tốc độ" value={speed} onChange={e => setSpeed(Number(e.target.value))}>{[.5, .75, 1, 1.25].map(value => <option key={value} value={value}>{value}×</option>)}</select></label>
-        <button type="button" className="at-round" aria-label="Lặp lại audio" aria-pressed={loop} onClick={() => { setLoop(!loop); if (loop) clearTimeout(replayTimer.current); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3" /></svg></button>
+        <button type="button" className="at-round" aria-label="Lặp lại audio" aria-pressed={loop} title="Lặp lại câu hiện tại" onClick={() => { setLoop(!loop); if (loop) clearTimeout(replayTimer.current); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3" /></svg></button>
+      </div>
+      <div className="at-player-toggles">
+        <button
+          type="button"
+          className="at-autoplay-btn"
+          aria-pressed={autoPlay}
+          title="Tự động phát audio mỗi khi chuyển sang câu mới"
+          onClick={toggleAutoPlay}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+            <path d="M5 6.5v11l8.5-5.5L5 6.5Z" />
+            <path d="M16.5 8.5a5 5 0 0 1 0 7" strokeLinecap="round" />
+            <path d="M19.2 6a8.5 8.5 0 0 1 0 12" strokeLinecap="round" />
+          </svg>
+          <span>Tự phát audio trong câu</span>
+        </button>
       </div>
       <div className="at-exercise-nav"><button type="button" className="at-round" aria-label="Câu trước" disabled={index <= 0} onClick={() => move(-1)}>‹</button>
         <h2>Câu {Math.min(index + 1, units.length)} / {units.length}</h2>
@@ -218,7 +344,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
             onFocus={() => { setActiveBlank(blank); activeBlankRef.current = blank; }}
             onChange={e => { const text = e.target.value; setAnswers(previous => { const next = [...previous]; next[blank] = text; return next; }); setChecked(previous => { const next = [...previous]; next[blank] = false; return next; }); }}
             onKeyDown={e => {
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
               if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault(); e.stopPropagation(); focusInput(Math.min(blankWords.length - 1, blank + 1));
               } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) enterBlank(blank);
@@ -241,9 +367,6 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
       <label className="at-field" htmlFor="at-timestamps">Dữ liệu timestamp</label>
       <textarea id="at-timestamps" value={json} onChange={e => setJson(e.target.value)} rows={5} spellCheck={false} />
       <button type="button" disabled={!json.trim() || importing} onClick={() => void importAlignment()}>{importing ? 'Đang lưu…' : 'Dùng timestamp này'}</button>
-    </details>
-    <details className="at-import"><summary>Nguồn bộ từ ôn IELTS</summary>
-      <p className="at-meta">957 từ học thuật từ <a href="https://www.newgeneralservicelist.com/new-academic-word-list" target="_blank" rel="noopener noreferrer">NAWL 1.2</a>, 843 từ nội dung từ <a href="https://www.newgeneralservicelist.com/new-general-service-list" target="_blank" rel="noopener noreferrer">NGSL 1.2</a> và 200 cụm được biên soạn cho bài luyện. NGSL/NAWL: Charles Browne, Brent Culligan và Joseph Phillips. Dữ liệu được điều chỉnh theo <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Đây là bộ ôn tập, không phải danh sách chính thức của IELTS.</p>
     </details>
     {error && <p role="alert" className="at-error">{error}</p>}
   </section>;
