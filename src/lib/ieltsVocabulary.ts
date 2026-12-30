@@ -66,7 +66,8 @@ export function selectVocabularyGaps(
   maxWords: number,
   maxBlanks: number,
   seed: number,
-  enabledSources?: readonly VocabularySourceFilter[]
+  enabledSources?: readonly VocabularySourceFilter[],
+  allowFallback = true
 ): VocabularyGap[] {
   const { academicVocabulary, generalVocabulary, phrasesByFirstWord } = vocabularyIndex();
   const activeSources = new Set<VocabularySourceFilter>(
@@ -101,6 +102,7 @@ export function selectVocabularyGaps(
     }
   }
   if (!candidates.length) {
+    if (!allowFallback) return [];
     let eligible = tokens.map((token, index) => ({ token, index })).filter(({ token }) => token.length >= 3 && !functionWords.has(token) && /\p{L}/u.test(token));
     if (!eligible.length) eligible = tokens.map((token, index) => ({ token, index })).filter(({ token }) => /[\p{L}\p{N}]/u.test(token));
     for (const { token, index } of eligible) candidates.push({ start: index, end: index + 1, term: token, source: 'fallback', priority: 0, order: random() });

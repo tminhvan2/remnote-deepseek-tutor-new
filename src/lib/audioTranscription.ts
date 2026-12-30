@@ -167,13 +167,52 @@ export async function transcribeAudio(options: {
     const samples = audio.getChannelData(0).subarray(Math.round(start * ASR_SAMPLE_RATE), Math.round(end * ASR_SAMPLE_RATE));
     const result = await requestAsr(encodeMonoWav(samples), apiKey, endpoint, signal);
     checkAudioAbort(signal);
-    // Deepgram reports times relative to the uploaded chunk. Store original-recording seconds.
-    const offset = (items: TimedText[]) => items.map(item => {
-      if (item.start >= end - start || item.end > end - start + .1) {
-        throw new Error('Timestamp Deepgram nằm ngoài đoạn audio đã gửi.');
+    // Deepgram reports times relative to the uploaded chunk. Store original-recording seconds
+    // clamped cleanly to [start, end] so saved JSON always satisfies strict monotonic bounds.
+    const chunkDuration = end - start;
+    const minSpan = Math.min(0.001, chunkDuration / 2);
+    const offset = (items: TimedText[]) => {
+      const shifted: TimedText[] = [];
+      for (const item of items) {
+        if (item.start < -0.02 || item.start > chunkDuration + 0.25 || item.end > chunkDuration + 0.5) {
+          throw new Error('Timestamp Deepgram nằm ngoài đoạn audio đã gửi.');
+        }
+        let itemStart = start + Math.max(0, Math.min(item.start, chunkDuration));
+        let itemEnd = start + Math.max(0, Math.min(item.end, chunkDuration));
+        if (shifted.length > 0) {
+          const prev = shifted[shifted.length - 1];
+          if (itemStart < prev.end) {
+            if (itemStart > prev.start + minSpan) prev.end = itemStart;
+            else itemStart = prev.end;
+          }
+        }
+        if (itemStart >= end) {
+          if (shifted.length > 0) {
+            const prev = shifted[shifted.length - 1];
+            if (prev.end - prev.start > minSpan * 2) {
+              prev.end = Math.max(prev.start + minSpan, end - minSpan);
+              itemStart = prev.end;
+            } else {
+              prev.text = `${prev.text} ${item.text}`.trim();
+              prev.end = end;
+              continue;
+            }
+          } else {
+            itemStart = Math.max(start, end - minSpan);
+          }
+        }
+        if (itemEnd <= itemStart) itemEnd = Math.min(end, itemStart + minSpan);
+        if (itemEnd <= itemStart) {
+          if (shifted.length > 0) {
+            shifted[shifted.length - 1].text = `${shifted[shifted.length - 1].text} ${item.text}`.trim();
+            shifted[shifted.length - 1].end = end;
+          }
+          continue;
+        }
+        shifted.push({ text: item.text, start: itemStart, end: itemEnd });
       }
-      return { text: item.text, start: start + item.start, end: Math.min(end, start + item.end) };
-    });
+      return shifted;
+    };
     const words = offset(result.words);
     const segments = offset(result.segments);
     chunks.push({ start, end, text: result.text, words, segments });

@@ -113,30 +113,123 @@ export interface AsrResult {
   segments: TimedText[];
 }
 
+function normalizeAsrTimedItems(
+  items: unknown,
+  duration: number,
+  options: { word: boolean; maxOverlap: number }
+): TimedText[] {
+  const invalid = (reason: string) =>
+    new Error(`Deepgram trả về transcript hoặc timestamp không hợp lệ (${reason}).`);
+  if (!Array.isArray(items)) throw invalid(options.word ? 'thiếu danh sách từ' : 'utterances không hợp lệ');
+
+  const result: TimedText[] = [];
+  const minSpan = duration > 0 ? Math.min(0.001, duration / 2) : 0;
+  let previousRawStart = 0;
+
+  for (const raw of items) {
+    const item = raw as any;
+    const rawText = options.word
+      ? (typeof item?.punctuated_word === 'string' && item.punctuated_word.trim() ? item.punctuated_word : item?.word)
+      : item?.transcript;
+    if (typeof rawText !== 'string') throw invalid(options.word ? 'từ không hợp lệ' : 'đoạn lời nói không hợp lệ');
+    const text = rawText.trim();
+    if (!text) continue;
+
+    const rawStart = item?.start;
+    const rawEnd = item?.end;
+    if (typeof rawStart !== 'number' || typeof rawEnd !== 'number' ||
+        !Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) {
+      throw invalid('timestamp không phải số');
+    }
+    if (rawStart < -0.02) throw invalid('start < 0');
+    if (duration <= 0) throw invalid('thời lượng bằng 0 nhưng có lời nói');
+    if (rawStart > duration + 0.25 || rawEnd > duration + 0.5) throw invalid('timestamp vượt thời lượng đoạn audio');
+    if (rawEnd < rawStart - 0.02) throw invalid('end < start');
+
+    const clampedRawStart = Math.max(0, Math.min(rawStart, duration));
+    const clampedRawEnd = Math.max(clampedRawStart, Math.min(rawEnd, duration));
+
+    if (result.length > 0) {
+      const prev = result[result.length - 1];
+      if (options.word && clampedRawStart < previousRawStart - 0.05) {
+        throw invalid('thứ tự thời gian bị đảo ngược');
+      }
+      if (options.word && clampedRawStart < prev.end - options.maxOverlap) {
+        throw invalid('timestamp các từ chồng lấn quá lớn');
+      }
+    }
+    previousRawStart = Math.max(previousRawStart, clampedRawStart);
+
+    let start = clampedRawStart;
+    let end = clampedRawEnd;
+
+    if (result.length > 0) {
+      const prev = result[result.length - 1];
+      if (start < prev.end) {
+        if (start > prev.start + minSpan) {
+          // Remove small Nova-3 overlap by trimming the previous tail to this item's start.
+          prev.end = start;
+        } else {
+          start = prev.end;
+        }
+      }
+    }
+
+    if (start >= duration) {
+      if (result.length > 0) {
+        const prev = result[result.length - 1];
+        if (!options.word) {
+          prev.text = `${prev.text} ${text}`.trim();
+          prev.end = duration;
+          continue;
+        }
+        if (prev.end - prev.start > minSpan * 2) {
+          prev.end = Math.max(prev.start + minSpan, duration - minSpan);
+          start = prev.end;
+        } else {
+          prev.text = `${prev.text} ${text}`.trim();
+          prev.end = duration;
+          continue;
+        }
+      } else {
+        start = Math.max(0, duration - minSpan);
+      }
+    }
+
+    if (end <= start) end = Math.min(duration, start + minSpan);
+    if (end <= start) {
+      if (result.length > 0) {
+        result[result.length - 1].text = `${result[result.length - 1].text} ${text}`.trim();
+        result[result.length - 1].end = duration;
+      }
+      continue;
+    }
+
+    result.push({ text, start, end });
+  }
+
+  return result;
+}
+
 export function parseAsrResponse(value: unknown): AsrResult {
   const data = value as any;
   const alternative = data?.results?.channels?.[0]?.alternatives?.[0];
   const duration = data?.metadata?.duration;
-  const invalid = () => new Error('Deepgram trả về transcript hoặc timestamp không hợp lệ.');
+  const invalid = (reason: string) => new Error(`Deepgram trả về transcript hoặc timestamp không hợp lệ (${reason}).`);
   if (!alternative || typeof alternative.transcript !== 'string' || typeof duration !== 'number' ||
-      !Number.isFinite(duration) || duration < 0 || !Array.isArray(alternative.words)) throw invalid();
-  const parse = (items: unknown, word: boolean): TimedText[] => {
-    if (!Array.isArray(items)) throw invalid();
-    let previousEnd = 0;
-    return items.map(item => {
-      const text = word ? item?.punctuated_word ?? item?.word : item?.transcript;
-      if (typeof text !== 'string' || !text.trim() || typeof item.start !== 'number' || typeof item.end !== 'number' ||
-          !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.start >= duration || item.end <= item.start ||
-          item.start < previousEnd - .02 || item.end > duration + .1) throw invalid();
-      previousEnd = item.end;
-      return { text: text.trim(), start: item.start, end: Math.min(duration, item.end) };
-    });
-  };
-  const words = parse(alternative.words, true);
-  const segments = parse(data.results.utterances ?? [], false);
-  // Silence is valid. A nonempty transcript without word alignment must not look fully aligned.
-  if (alternative.transcript.trim() && !words.length) throw invalid();
-  return { text: alternative.transcript.trim(), durationMs: duration * 1000, words, segments };
+      !Number.isFinite(duration) || duration < 0 || !Array.isArray(alternative.words)) {
+    throw invalid('thiếu cấu trúc kết quả');
+  }
+  const words = normalizeAsrTimedItems(alternative.words, duration, { word: true, maxOverlap: 0.25 });
+  const rawUtterances = data.results.utterances ?? [];
+  const sortedUtterances = Array.isArray(rawUtterances)
+    ? [...rawUtterances].sort((a, b) => (Number(a?.start) || 0) - (Number(b?.start) || 0))
+    : rawUtterances;
+  const segments = normalizeAsrTimedItems(sortedUtterances, duration, { word: false, maxOverlap: Infinity });
+  const transcript = alternative.transcript.trim();
+  // Silence is valid. A nonempty spoken transcript without word alignment must not look fully aligned.
+  if (/[\p{L}\p{N}]/u.test(transcript) && !words.length) throw invalid('có lời nói nhưng thiếu timestamp từng từ');
+  return { text: transcript, durationMs: duration * 1000, words, segments };
 }
 
 export type DictationMode = 'word' | 'phrase' | 'sentence';
@@ -155,7 +248,7 @@ export interface DictationExercise extends DictationUnit {
 
 /** One exercise per sentence. Playback always covers the sentence, regardless of its gaps. */
 export function buildDictationExercises(record: TranscriptRecord, type: 'cloze' | 'sentence', gapSize = 1,
-  options: { seed?: number; maxBlanks?: number; vocabSources?: readonly VocabularySourceFilter[] } = {}): DictationExercise[] {
+  options: { seed?: number; maxBlanks?: number; vocabSources?: readonly VocabularySourceFilter[]; skipPlain?: boolean } = {}): DictationExercise[] {
   return buildDictationUnits(record, 'sentence').map((sentence, index) => {
     const context = sentence.text.match(/\S+/gu) || [];
     const blanks: VocabularyGap[] = type === 'sentence'
@@ -165,7 +258,8 @@ export function buildDictationExercises(record: TranscriptRecord, type: 'cloze' 
           gapSize,
           options.maxBlanks ?? 2,
           (options.seed ?? 1) + index * 2654435761,
-          options.vocabSources
+          options.vocabSources,
+          !options.skipPlain
         );
     return { ...sentence, context, blanks, sentenceText: sentence.text,
       text: blanks.flatMap(blank => context.slice(blank.start, blank.end)).join(' ') };

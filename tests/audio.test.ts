@@ -101,6 +101,56 @@ test('Deepgram rejects missing, invalid, unordered or out-of-recording word timi
   assert.equal(parseAsrResponse(unpunctuated).words[0].text, 'test');
 });
 
+test('Deepgram parser normalizes real Nova-3 quirks (zero-width spelled letters, small overlaps, multi-speaker utterances, chunk edges)', () => {
+  const response = {
+    metadata: { duration: 110.0 },
+    results: {
+      channels: [{
+        alternatives: [{
+          transcript: 'C A M Oh yes acting',
+          words: [
+            { word: 'c', punctuated_word: '', start: 10.0, end: 10.0 },
+            { word: 'a', punctuated_word: 'A', start: 10.0, end: 10.0 },
+            { word: 'm', punctuated_word: 'M', start: 10.0, end: 10.12 },
+            { word: 'oh', punctuated_word: 'Oh', start: 20.0, end: 20.45 },
+            { word: 'yes', punctuated_word: 'yes', start: 20.33, end: 20.70 },
+            { word: 'acting', punctuated_word: 'acting', start: 109.98, end: 110.22 },
+          ],
+        }],
+      }],
+      utterances: [
+        { transcript: '   ', start: 1.0, end: 1.5 },
+        { transcript: 'Speaker one talks.', start: 10.0, end: 20.45 },
+        { transcript: 'Oh yes.', start: 20.10, end: 20.70 },
+        { transcript: 'Clipped end', start: 109.98, end: 110.22 },
+      ],
+    },
+  };
+  const parsed = parseAsrResponse(response);
+  assert.equal(parsed.words.length, 6);
+  assert.equal(parsed.words[0].text, 'c');
+  assert.equal(parsed.segments.length, 3);
+  for (let i = 0; i < parsed.words.length; i++) {
+    assert.ok(parsed.words[i].start < parsed.words[i].end);
+    assert.ok(parsed.words[i].end <= 110.0);
+    if (i > 0) assert.ok(parsed.words[i].start >= parsed.words[i - 1].end);
+  }
+  for (let i = 0; i < parsed.segments.length; i++) {
+    assert.ok(parsed.segments[i].start < parsed.segments[i].end);
+    assert.ok(parsed.segments[i].end <= 110.0);
+    if (i > 0) assert.ok(parsed.segments[i].start >= parsed.segments[i - 1].end);
+  }
+  // Normalized result must roundtrip cleanly through portable serialization/validation.
+  const record: TranscriptRecord = {
+    ...fixture(), duration: 110.0, text: parsed.text,
+    chunks: [{ start: 0, end: 110.0, text: parsed.text }],
+    words: parsed.words, segments: parsed.segments, provider: 'deepgram',
+  };
+  const roundtripped = parseSavedTranscript(serializeTranscript(record));
+  assert.equal(roundtripped.words?.length, 6);
+  assert.equal(roundtripped.segments?.length, 3);
+});
+
 test('Deepgram settings use a separate key and ignore legacy DeepSeek ASR configuration', async () => {
   const values = new Map<string, unknown>([
     [SETTING_IDS.API_KEY, 'chat-key'], ['deepseek-transcription-base-url', 'https://old-asr.example'],
@@ -708,18 +758,26 @@ test('alignment import rejects invalid/out-of-range/overlapping times and accept
 });
 
 test('practice renders accessible controls without showing answers before checking', () => {
+  const academicRecord: TranscriptRecord = {
+    ...fixture(),
+    text: 'Researchers absorb information quickly. Thank you!',
+    chunks: [{ start: 0, end: 8, text: 'Researchers absorb information quickly. Thank you!' }],
+  };
   const html = renderToStaticMarkup(React.createElement(DictationPractice, {
-    record: fixture(), audioUrl: fixture().audioUrl, onAlignmentChange: async () => {},
+    record: academicRecord, audioUrl: academicRecord.audioUrl, onAlignmentChange: async () => {},
   }));
   assert.ok(html.includes('Luyện dictation'));
   assert.ok(html.includes('at-answer'));
-  assert.ok(!html.includes('Please open the window'));
+  assert.ok(!html.includes('Researchers absorb information'));
   assert.ok(html.includes('110 giây'));
   assert.ok(html.includes('Tự phát audio trong câu'));
-  assert.ok(html.includes('class="at-autoplay-btn" aria-pressed="false"'));
-  assert.ok(html.includes('NAWL 1.2'));
-  assert.ok(html.includes('NGSL 1.2'));
-  assert.ok(html.includes('Cụm luyện'));
+  assert.ok(html.includes('Bỏ qua câu thường'));
+  assert.ok(html.includes('class="at-autoplay-btn" aria-pressed="true" title="Tự động phát audio'));
+  assert.ok(html.includes('class="at-autoplay-btn" aria-pressed="true" title="Bỏ qua câu thường'));
+  assert.ok(html.includes('957 / 2.000 mục'));
+  assert.ok(html.includes('aria-pressed="true">NAWL 1.2'));
+  assert.ok(html.includes('aria-pressed="false">NGSL 1.2'));
+  assert.ok(html.includes('aria-pressed="false">Cụm luyện'));
   assert.ok(html.includes('957'));
   assert.ok(html.includes('843'));
   assert.ok(html.includes('200'));
@@ -727,6 +785,14 @@ test('practice renders accessible controls without showing answers before checki
   assert.ok(html.includes('https://www.newgeneralservicelist.com/new-general-service-list'));
   assert.ok(html.includes('https://creativecommons.org/licenses/by-sa/4.0/'));
   assert.ok(html.includes('Charles Browne, Brent Culligan và Joseph Phillips'));
+
+  // When no sentence matches the default NAWL 1.2 set, skip-plain guidance stays visible with toggles intact.
+  const emptyHtml = renderToStaticMarkup(React.createElement(DictationPractice, {
+    record: fixture(), audioUrl: fixture().audioUrl, onAlignmentChange: async () => {},
+  }));
+  assert.ok(emptyHtml.includes('Không có câu nào khớp'));
+  assert.ok(emptyHtml.includes('Bỏ qua câu thường'));
+  assert.ok(!emptyHtml.includes('Please open the window'));
 });
 
 test('vocabulary source filters isolate NAWL 1.2, NGSL 1.2, and curated phrases accurately', () => {
@@ -751,4 +817,27 @@ test('vocabulary source filters isolate NAWL 1.2, NGSL 1.2, and curated phrases 
   assert.equal(exercises.length, 1);
   assert.ok(exercises[0].blanks.length > 0);
   assert.ok(exercises[0].blanks.every(gap => gap.source === 'academic'));
+
+  // skipPlain omits sentences with no match in the selected vocabulary set instead of creating fallback blanks.
+  assert.deepEqual(selectVocabularyGaps(['Number', 'four.'], 3, 2, 7, ['academic'], false), []);
+  const multiRecord = fixture();
+  multiRecord.duration = 12;
+  multiRecord.words = [
+    { text: 'Number', start: .1, end: .4 },
+    { text: 'four.', start: .5, end: .9 },
+    { text: 'Researchers', start: 1.2, end: 1.8 },
+    { text: 'conducted', start: 1.9, end: 2.4 },
+    { text: 'research', start: 2.5, end: 3.0 },
+    { text: 'on', start: 3.1, end: 3.3 },
+    { text: 'climate', start: 3.4, end: 3.9 },
+    { text: 'change.', start: 4.0, end: 4.6 },
+    { text: 'Thank', start: 5.0, end: 5.3 },
+    { text: 'you.', start: 5.4, end: 5.8 },
+  ];
+  const withPlain = buildDictationExercises(multiRecord, 'cloze', 3, { seed: 7, vocabSources: ['phrase'], skipPlain: false });
+  assert.equal(withPlain.length, 3);
+  const withoutPlain = buildDictationExercises(multiRecord, 'cloze', 3, { seed: 7, vocabSources: ['phrase'], skipPlain: true });
+  assert.equal(withoutPlain.length, 1);
+  assert.equal(withoutPlain[0].sentenceText, 'Researchers conducted research on climate change.');
+  assert.ok(withoutPlain[0].blanks.every(gap => gap.source === 'phrase'));
 });

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  buildDictationExercises, formatDictationTime, normalizeDictation, parseTimestampJson, scoreDictation,
+  buildDictationExercises, buildDictationUnits, formatDictationTime, normalizeDictation, parseTimestampJson, scoreDictation,
   type TranscriptRecord,
 } from '../lib/transcript';
 import {
@@ -44,7 +44,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const [type, setType] = useState<'cloze' | 'sentence'>('cloze');
   const [gapSize, setGapSize] = useState(1);
   const [maxBlanks, setMaxBlanks] = useState(2);
-  const [vocabSources, setVocabSources] = useState<VocabularySourceFilter[]>([...ALL_VOCABULARY_SOURCES]);
+  const [vocabSources, setVocabSources] = useState<VocabularySourceFilter[]>(['academic']);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 4294967296));
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<string[]>([]);
@@ -56,7 +56,8 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const [speed, setSpeed] = useState(1);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
-  const [autoPlay, setAutoPlay] = useState(false);
+  const [autoPlay, setAutoPlay] = useState(true);
+  const [skipPlain, setSkipPlain] = useState(true);
   const [error, setError] = useState('');
   const [json, setJson] = useState('');
   const [importing, setImporting] = useState(false);
@@ -69,7 +70,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const endRef = useRef<number | undefined>();
   const startRef = useRef(0);
   const loopRef = useRef(false);
-  const autoPlayRef = useRef(false);
+  const autoPlayRef = useRef(true);
   const speedRef = useRef(speed);
   loopRef.current = loop;
   autoPlayRef.current = autoPlay;
@@ -78,12 +79,18 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   const activeBlankRef = useRef(0);
   const lastSentenceKeyRef = useRef('');
 
-  const units = useMemo(
-    () => buildDictationExercises(record, type, gapSize, { seed, maxBlanks, vocabSources }),
-    [record, type, gapSize, seed, maxBlanks, vocabSources]
+  const totalSentenceCount = useMemo(
+    () => buildDictationUnits(record, 'sentence').length,
+    [record]
   );
-  const unit = units[Math.min(index, units.length - 1)];
-  const sentenceKey = unit ? `${audioUrl}|${index}|${unit.start ?? ''}|${unit.end ?? ''}` : '';
+  const units = useMemo(
+    () => buildDictationExercises(record, type, gapSize, { seed, maxBlanks, vocabSources, skipPlain: type === 'cloze' && skipPlain }),
+    [record, type, gapSize, seed, maxBlanks, vocabSources, skipPlain]
+  );
+  const safeIndex = units.length > 0 ? Math.min(index, units.length - 1) : 0;
+  const unit = units[safeIndex];
+  const skippedPlainCount = type === 'cloze' && skipPlain ? Math.max(0, totalSentenceCount - units.length) : 0;
+  const sentenceKey = unit ? `${audioUrl}|${safeIndex}|${unit.start ?? ''}|${unit.end ?? ''}` : '';
   const blankPositions = unit?.blanks.flatMap(blank => Array.from({ length: blank.end - blank.start }, (_, offset) => blank.start + offset)) || [];
   const blankWords = blankPositions.map(position => unit.context[position]);
   const allChecked = blankWords.length > 0 && blankWords.every((_, blank) => checked[blank]);
@@ -118,8 +125,9 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
   function focusInput(index = 0, preventScroll = false) { inputs.current[index]?.focus({ preventScroll }); }
   function move(step: number) {
     pause();
-    const next = Math.max(0, Math.min(units.length - 1, index + step));
-    if (next === index && step > 0) { setFinished(true); return; }
+    if (!units.length) return;
+    const next = Math.max(0, Math.min(units.length - 1, safeIndex + step));
+    if (next === safeIndex && step > 0) { setFinished(true); return; }
     setIndex(next);
   }
   function checkAll() { setChecked(blankWords.map(() => true)); }
@@ -172,7 +180,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     }
   }
 
-  async function play() {
+  async function play(isAuto = false) {
     pause();
     if (!unit || !audio.current) return;
     const player = audio.current;
@@ -205,7 +213,9 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
       scheduleStop();
       focusInput(activeBlankRef.current);
     } catch (err: any) {
-      if (generation === playGeneration.current) setError(`${err?.message || 'Không phát được audio.'} Có thể chọn File thay thế ở tab Transcript.`);
+      if (generation !== playGeneration.current) return;
+      if (isAuto && err?.name === 'NotAllowedError') return;
+      setError(`${err?.message || 'Không phát được audio.'} Có thể chọn File thay thế ở tab Transcript.`);
     }
   }
 
@@ -219,9 +229,39 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     }
   }
 
+  function toggleSkipPlain() {
+    const nextSkip = !skipPlain;
+    const current = unit;
+    const nextUnits = buildDictationExercises(record, type, gapSize, {
+      seed,
+      maxBlanks,
+      vocabSources,
+      skipPlain: type === 'cloze' && nextSkip,
+    });
+    if (current && nextUnits.length > 0) {
+      const exact = nextUnits.findIndex(
+        item => item.sentenceText === current.sentenceText && item.start === current.start
+      );
+      if (exact >= 0) {
+        setIndex(exact);
+      } else {
+        const after = current.start !== undefined
+          ? nextUnits.findIndex(item => (item.start ?? -1) >= current.start!)
+          : -1;
+        setIndex(after >= 0 ? after : 0);
+      }
+    } else {
+      setIndex(0);
+    }
+    setSkipPlain(nextSkip);
+  }
+
   useEffect(() => {
     setIndex(0);
   }, [record, audioUrl]);
+  useEffect(() => {
+    if (units.length > 0 && index >= units.length) setIndex(units.length - 1);
+  }, [units.length, index]);
   useEffect(() => {
     pause(); setAnswers(Array.from({ length: blankWords.length }, () => '')); setElapsed(0);
     setChecked(blankWords.map(() => false)); setActiveBlank(0); activeBlankRef.current = 0;
@@ -233,7 +273,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
     lastSentenceKeyRef.current = sentenceKey;
     if (!changed || !autoPlayRef.current || !unit) return;
     clearTimeout(autoPlayTimer.current);
-    autoPlayTimer.current = setTimeout(() => { void play(); }, 60);
+    autoPlayTimer.current = setTimeout(() => { void play(true); }, 60);
     return () => { clearTimeout(autoPlayTimer.current); };
   }, [sentenceKey]);
   useEffect(() => {
@@ -293,12 +333,14 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
         957 từ học thuật từ <a href="https://www.newgeneralservicelist.com/new-academic-word-list" target="_blank" rel="noopener noreferrer">NAWL 1.2</a>, 843 từ nội dung từ <a href="https://www.newgeneralservicelist.com/new-general-service-list" target="_blank" rel="noopener noreferrer">NGSL 1.2</a> và 200 cụm được biên soạn cho bài luyện. NGSL/NAWL: Charles Browne, Brent Culligan và Joseph Phillips. Dữ liệu được điều chỉnh theo <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Đây là bộ ôn tập, không phải danh sách chính thức của IELTS.
       </p>
     </div>}
-    <p className="at-meta">Luôn nghe cả câu. {type === 'cloze' && `Blank ngẫu nhiên ưu tiên ${activeVocabCount.toLocaleString('vi-VN')} mục từ/cụm đang chọn; nếu câu không có mục phù hợp, dùng từ nội dung khác.`}</p>
+    <p className="at-meta">Luôn nghe cả câu. {type === 'cloze' && (skipPlain
+      ? `Chỉ luyện câu có từ/cụm thuộc ${activeVocabCount.toLocaleString('vi-VN')} mục đang chọn; bỏ qua câu thường không có blank phù hợp.`
+      : `Blank ngẫu nhiên ưu tiên ${activeVocabCount.toLocaleString('vi-VN')} mục từ/cụm đang chọn; nếu câu không có mục phù hợp, dùng từ nội dung khác.`)}</p>
     {!record.words?.length && <p className="at-notice">{record.segments?.length
       ? 'Có mốc theo đoạn. Bài theo từ/cụm/câu sẽ phát đoạn chứa đáp án; cần mốc từng từ để cắt sát hơn.'
       : 'Transcript này chưa có mốc từng từ/câu. Bài luyện phát đoạn gốc chứa đáp án (tối đa 110 giây). Nhận diện lại bằng Deepgram hoặc nhập timestamp bên dưới để nghe đúng từ hoặc cụm.'}</p>}
-    {unit ? <div className="at-player-card">
-      <div className="at-player-bar">
+    {totalSentenceCount > 0 ? <div className="at-player-card">
+      {unit && <div className="at-player-bar">
         <button type="button" className="at-play" aria-label={playing ? 'Dừng audio' : 'Phát audio'} title="F2: nghe lại cả câu" onClick={() => { if (playing) pause(); else void play(); }}>
           <svg viewBox="0 0 24 24" aria-hidden="true">{playing ? <path d="M7 5h4v14H7zm6 0h4v14h-4z" /> : <path d="m8 4 12 8-12 8z" />}</svg>
         </button>
@@ -307,7 +349,7 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
         <span className="at-meta at-play-time">{formatDictationTime(elapsed)}/{formatDictationTime(clipDuration)}</span>
         <label className="at-speed"><span className="at-sr-only">Tốc độ</span><select aria-label="Tốc độ" value={speed} onChange={e => setSpeed(Number(e.target.value))}>{[.5, .75, 1, 1.25].map(value => <option key={value} value={value}>{value}×</option>)}</select></label>
         <button type="button" className="at-round" aria-label="Lặp lại audio" aria-pressed={loop} title="Lặp lại câu hiện tại" onClick={() => { setLoop(!loop); if (loop) clearTimeout(replayTimer.current); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3" /></svg></button>
-      </div>
+      </div>}
       <div className="at-player-toggles">
         <button
           type="button"
@@ -323,10 +365,27 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
           </svg>
           <span>Tự phát audio trong câu</span>
         </button>
+        {type === 'cloze' && <button
+          type="button"
+          className="at-autoplay-btn"
+          aria-pressed={skipPlain}
+          title="Bỏ qua câu thường không có từ/cụm thuộc bộ đang chọn (không next tới câu không có blank)"
+          onClick={toggleSkipPlain}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+            <path d="M5 6.5v11l8-5.5-8-5.5Z" strokeLinejoin="round" />
+            <path d="M17.5 6.5v11" strokeLinecap="round" />
+          </svg>
+          <span>Bỏ qua câu thường</span>
+        </button>}
       </div>
-      <div className="at-exercise-nav"><button type="button" className="at-round" aria-label="Câu trước" disabled={index <= 0} onClick={() => move(-1)}>‹</button>
-        <h2>Câu {Math.min(index + 1, units.length)} / {units.length}</h2>
-        <button type="button" className="at-round" aria-label="Câu tiếp" disabled={index >= units.length - 1} onClick={() => move(1)}>›</button></div>
+      {unit ? <>
+      <div className="at-exercise-nav"><button type="button" className="at-round" aria-label="Câu trước" disabled={safeIndex <= 0} onClick={() => move(-1)}>‹</button>
+        <div className="at-exercise-title">
+          <h2>Câu {safeIndex + 1} / {units.length}</h2>
+          {skippedPlainCount > 0 && <span className="at-meta">Đã bỏ qua {skippedPlainCount} câu thường</span>}
+        </div>
+        <button type="button" className="at-round" aria-label="Câu tiếp" disabled={safeIndex >= units.length - 1} onClick={() => move(1)}>›</button></div>
       <audio ref={audio} src={audioUrl} preload="none" onEnded={finishClip} onTimeUpdate={() => {
         if (audio.current) setElapsed(Math.max(0, Math.min(clipDuration, audio.current.currentTime - (unit.start || 0))));
         if (endRef.current !== undefined && audio.current && audio.current.currentTime >= endRef.current) finishClip();
@@ -361,6 +420,10 @@ export function DictationPractice({ record, audioUrl, onAlignmentChange }: {
       </div>}
       {finished && <p role="status">Đã tới câu cuối. Dùng Câu trước để ôn lại hoặc Đổi blank để luyện bộ chỗ trống khác.</p>}
       <p className="at-meta">Space/Tab: ô tiếp · Backspace ở ô trống: ô trước. F2 hoặc Ctrl/⌘ + Space: nghe lại cả câu · Esc: dừng · Alt + ←/→: đổi câu · Ctrl/⌘ + Enter: câu tiếp. Bỏ qua viết hoa, dấu câu; giữ dấu tiếng Việt.</p>
+      </> : <div className="at-empty at-skip-empty">
+        <p>Không có câu nào khớp bộ từ/cụm đang chọn trong audio này (đã bỏ qua {skippedPlainCount} câu thường).</p>
+        <button type="button" onClick={toggleSkipPlain}>Tắt &ldquo;Bỏ qua câu thường&rdquo;</button>
+      </div>}
     </div> : <p>Không có lời nói để tạo bài luyện.</p>}
     <details className="at-import"><summary>Nhập timestamp thật (JSON)</summary>
       <p className="at-meta">Dùng đúng audio này. Thời gian tính bằng giây. Nhận words[] (word/start/end), segments[] (text/start/end), hoặc JSON WhisperX.</p>
